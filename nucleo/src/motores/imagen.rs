@@ -60,7 +60,7 @@ pub(super) struct Cuadro {
     perfiles: String,
     alfa: bool,
     etiqueta: String,
-    dpi: (f64, f64),
+    pub(super) dpi: (f64, f64),
 }
 
 impl Magick<'_> {
@@ -428,7 +428,7 @@ fn mover(m: &Magick, t: &Trabajo, nombres: &[String]) -> Result<()> {
 }
 
 /// Resolución creíble para calcular el tamaño de la página.
-fn dpi_valido(d: f64) -> f64 {
+pub(super) fn dpi_valido(d: f64) -> f64 {
     if (30.0..=2400.0).contains(&d) { d } else { 96.0 }
 }
 

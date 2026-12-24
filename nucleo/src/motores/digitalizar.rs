@@ -22,8 +22,8 @@ const SIN_VENTANA: u32 = 0x0800_0000;
 const SIN_AVANCE: Duration = Duration::from_secs(300);
 const MAX_PUNTADAS: usize = 150_000;
 const MAX_ALTO_MM: f32 = 400.0;
-const FONDO: u8 = 255;
-const PENDIENTE: u8 = 254;
+pub(super) const FONDO: u8 = 255;
+pub(super) const PENDIENTE: u8 = 254;
 /// Diferencia (en Oklab) que todavía se toma como el mismo color liso, con el ruido de un JPG.
 const TOLERANCIA_FONDO: f32 = 0.07;
 
@@ -60,23 +60,23 @@ impl Motor for Digitalizar {
 
 // ---------------------------------------------------------------- imagen y color
 
-struct Lienzo {
-    w: usize,
-    h: usize,
-    rgba: Vec<[u8; 4]>,
+pub(super) struct Lienzo {
+    pub(super) w: usize,
+    pub(super) h: usize,
+    pub(super) rgba: Vec<[u8; 4]>,
 }
 
 /// Color en Oklab: distancias parecidas se ven como diferencias parecidas.
-type Lab = [f32; 3];
+pub(super) type Lab = [f32; 3];
 
-fn lineal() -> [f32; 256] {
+pub(super) fn lineal() -> [f32; 256] {
     std::array::from_fn(|i| {
         let c = i as f32 / 255.0;
         if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     })
 }
 
-fn oklab(t: &[f32; 256], p: [u8; 4]) -> Lab {
+pub(super) fn oklab(t: &[f32; 256], p: [u8; 4]) -> Lab {
     let (r, g, b) = (t[p[0] as usize], t[p[1] as usize], t[p[2] as usize]);
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
@@ -88,11 +88,11 @@ fn oklab(t: &[f32; 256], p: [u8; 4]) -> Lab {
     ]
 }
 
-fn dist(a: Lab, b: Lab) -> f32 {
+pub(super) fn dist(a: Lab, b: Lab) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-fn vecinos4(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
+pub(super) fn vecinos4(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
     let (x, y) = (i % w, i / w);
     [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)]
         .into_iter()
@@ -106,7 +106,7 @@ fn borde(w: usize, h: usize) -> impl Iterator<Item = usize> {
 // ---------------------------------------------------------------- fondo
 
 #[derive(Clone, Copy)]
-enum Fondo {
+pub(super) enum Fondo {
     /// Solo lo transparente queda sin bordar.
     Transparente,
     /// Además, el color liso que toca los bordes.
@@ -115,7 +115,7 @@ enum Fondo {
 
 /// Decide qué es el fondo mirando el borde de la imagen. Una foto, sin color dominante en el
 /// borde, se borda entera.
-fn elegir_fondo(l: &Lienzo, lab: &[Lab], quitar: bool) -> Fondo {
+pub(super) fn elegir_fondo(l: &Lienzo, lab: &[Lab], quitar: bool) -> Fondo {
     if !quitar {
         return Fondo::Transparente;
     }
@@ -140,7 +140,7 @@ fn elegir_fondo(l: &Lienzo, lab: &[Lab], quitar: bool) -> Fondo {
 /// `true` en lo que no se borda. Solo sale el color de fondo que llega al borde: el mismo color
 /// encerrado dentro del dibujo (el blanco de unas letras, el hueco de una O) sí se borda, porque
 /// es preferible una puntada de más a que desaparezca una parte del logo.
-fn mascara_fondo(l: &Lienzo, lab: &[Lab], fondo: Fondo) -> Vec<bool> {
+pub(super) fn mascara_fondo(l: &Lienzo, lab: &[Lab], fondo: Fondo) -> Vec<bool> {
     let mut m: Vec<bool> = l.rgba.iter().map(|p| p[3] < 128).collect();
     if let Fondo::Color(c) = fondo {
         let es = |i: usize| l.rgba[i][3] < 128 || dist(lab[i], c) < TOLERANCIA_FONDO;
@@ -163,7 +163,7 @@ fn mascara_fondo(l: &Lienzo, lab: &[Lab], fondo: Fondo) -> Vec<bool> {
 }
 
 /// Rectángulo (x0, y0, x1, y1), con x1 e y1 fuera, de lo que se borda.
-fn caja(fondo: &[bool], w: usize) -> Option<(usize, usize, usize, usize)> {
+pub(super) fn caja(fondo: &[bool], w: usize) -> Option<(usize, usize, usize, usize)> {
     let mut c: Option<(usize, usize, usize, usize)> = None;
     for (i, _) in fondo.iter().enumerate().filter(|(_, f)| !**f) {
         let (x, y) = (i % w, i / w);
@@ -207,6 +207,12 @@ fn es_mezcla(c: Lab, a: Lab, b: Lab) -> bool {
 /// Como mucho `maximo` colores sacados de las zonas lisas; los bordes suavizados casi no pesan.
 /// También dice si la imagen es una foto: buena parte de ella no se parece a ninguno de esos colores.
 fn paleta(l: &Lienzo, lab: &[Lab], fondo: &[bool], maximo: usize) -> (Vec<(Lab, [u8; 3])>, bool) {
+    // Un hilo por cada color que se distinga bien y ocupe algo.
+    paleta_con(l, lab, fondo, maximo, 0.07, 0.001)
+}
+
+/// `junta`: distancia a la que dos tonos son el mismo color. `mota`: parte mínima que ocupa un color.
+pub(super) fn paleta_con(l: &Lienzo, lab: &[Lab], fondo: &[bool], maximo: usize, junta: f32, mota: f32) -> (Vec<(Lab, [u8; 3])>, bool) {
     let mut cubos = vec![(0f32, [0f32; 3], [0f32; 3]); 1 << 15];
     for y in 0..l.h {
         for x in 0..l.w {
@@ -237,7 +243,7 @@ fn paleta(l: &Lienzo, lab: &[Lab], fondo: &[bool], maximo: usize) -> (Vec<(Lab, 
 
     let mut tonos: Vec<Tono> = Vec::new();
     for c in cubos {
-        match tonos.iter_mut().find(|t| dist(t.lab, c.lab) < 0.07) {
+        match tonos.iter_mut().find(|t| dist(t.lab, c.lab) < junta) {
             Some(t) => t.absorber(&c),
             None => tonos.push(c),
         }
@@ -251,7 +257,7 @@ fn paleta(l: &Lienzo, lab: &[Lab], fondo: &[bool], maximo: usize) -> (Vec<(Lab, 
         let t = &tonos[i];
         let mezcla = t.peso < total * 0.03
             && tonos[..i].iter().enumerate().any(|(n, a)| tonos[n + 1..i].iter().any(|b| es_mezcla(t.lab, a.lab, b.lab)));
-        if t.peso < total * 0.001 || mezcla {
+        if t.peso < total * mota || mezcla {
             tonos.remove(i);
         }
     }
@@ -280,7 +286,7 @@ fn paleta(l: &Lienzo, lab: &[Lab], fondo: &[bool], maximo: usize) -> (Vec<(Lab, 
 
 /// Un número de color por píxel. Los píxeles de mezcla se reparten entre sus vecinos para que
 /// los bordes suavizados no se conviertan en hilos ni en tiras finas.
-fn etiquetar(l: &Lienzo, lab: &[Lab], fondo: &[bool], color_fondo: Fondo, colores: &[(Lab, [u8; 3])]) -> Vec<u8> {
+pub(super) fn etiquetar(l: &Lienzo, lab: &[Lab], fondo: &[bool], color_fondo: Fondo, colores: &[(Lab, [u8; 3])]) -> Vec<u8> {
     let cercano = |c: Lab| {
         colores.iter().enumerate().map(|(n, t)| (dist(c, t.0), n)).min_by(|a, b| a.0.total_cmp(&b.0)).expect("hay colores")
     };
@@ -328,7 +334,7 @@ fn etiquetar(l: &Lienzo, lab: &[Lab], fondo: &[bool], color_fondo: Fondo, colore
 // ---------------------------------------------------------------- limpieza de zonas
 
 /// Cambia los píxeles sueltos por lo que los rodea, sin borrar líneas de dos píxeles.
-fn suavizar(e: &mut [u8], w: usize, h: usize, minimo: u8) {
+pub(super) fn suavizar(e: &mut [u8], w: usize, h: usize, minimo: u8) {
     let antes = e.to_vec();
     for y in 1..h.saturating_sub(1) {
         for x in 1..w - 1 {
@@ -345,7 +351,7 @@ fn suavizar(e: &mut [u8], w: usize, h: usize, minimo: u8) {
 }
 
 /// A cada píxel con color le pone el color más frecuente en un cuadrado de radio `r`.
-fn alisar(e: &mut [u8], w: usize, h: usize, r: usize, colores: usize) {
+pub(super) fn alisar(e: &mut [u8], w: usize, h: usize, r: usize, colores: usize) {
     let mut mejor = vec![(0u32, FONDO); e.len()];
     // Sumas acumuladas: cada cuadrado cuesta lo mismo sea cual sea su tamaño.
     let mut suma = vec![0u32; (w + 1) * (h + 1)];
@@ -376,7 +382,7 @@ fn alisar(e: &mut [u8], w: usize, h: usize, r: usize, colores: usize) {
 }
 
 /// Zonas conectadas de igual valor.
-fn componentes(e: &[u8], w: usize, h: usize) -> (Vec<u32>, Vec<(u8, Vec<u32>)>) {
+pub(super) fn componentes(e: &[u8], w: usize, h: usize) -> (Vec<u32>, Vec<(u8, Vec<u32>)>) {
     let mut id = vec![u32::MAX; e.len()];
     let mut v: Vec<(u8, Vec<u32>)> = Vec::new();
     for i in 0..e.len() {
@@ -402,7 +408,7 @@ fn componentes(e: &[u8], w: usize, h: usize) -> (Vec<u32>, Vec<(u8, Vec<u32>)>) 
 }
 
 /// Funde con su vecino toda mota o agujero de menos de `minimo` píxeles.
-fn quitar_motas(e: &mut [u8], w: usize, h: usize, minimo: usize) {
+pub(super) fn quitar_motas(e: &mut [u8], w: usize, h: usize, minimo: usize) {
     let (id, zonas) = componentes(e, w, h);
     let mut orden: Vec<usize> = (0..zonas.len()).filter(|&n| zonas[n].1.len() < minimo).collect();
     orden.sort_by_key(|&n| zonas[n].1.len());
@@ -524,7 +530,7 @@ fn esqueleto(m: &mut [bool], w: usize, h: usize) {
     }
 }
 
-type Punto = (f32, f32);
+pub(super) type Punto = (f32, f32);
 
 /// Recorre el esqueleto y lo devuelve como líneas de puntos (en índices de píxel).
 fn trazar(sk: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
@@ -568,7 +574,7 @@ fn trazar(sk: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
 }
 
 /// Quita puntos que no cambian la forma (Douglas y Peucker).
-fn simplificar(p: &[Punto], tolerancia: f32) -> Vec<Punto> {
+pub(super) fn simplificar(p: &[Punto], tolerancia: f32) -> Vec<Punto> {
     if p.len() < 3 {
         return p.to_vec();
     }

@@ -111,3 +111,43 @@ fn un_logo_se_previsualiza_y_se_convierte_en_bordado() {
     assert_eq!(detectar(&c.ruta().join("logo.pes")).unwrap().id, "pes");
     assert_eq!(fs::read_dir(c.ruta()).unwrap().count(), 2);
 }
+
+#[test]
+fn un_logo_sale_como_dibujo_para_imprenta_y_como_corte_de_vinil() {
+    let c = Carpeta::nueva();
+    let logo = c.ruta().join("logo.png");
+    motor("imagemagick/magick.exe", &[
+        "-size", "800x400", "xc:none", "-fill", "#d02030", "-draw", "circle 200,200 200,40",
+        "-fill", "#1040b0", "-draw", "rectangle 440,60 760,340", logo.to_str().unwrap(),
+    ]);
+    let mut h = pantalla_con([900.0, 700.0], Aplicacion::nueva(Conversor::default(), motores(), Arc::new(|| {})));
+    h.state_mut().app.agregar(vec![logo]);
+    esperar(&mut h, |h| !h.state().app.estado.revisando());
+    h.state_mut().app.estado.elegir("png", "plt");
+    h.run_steps(2);
+    pulsar(&mut h, "Ver cómo quedará, para la imagen PNG");
+    let limite = Instant::now() + Duration::from_secs(60);
+    while !h.state().app.estado.previa().is_some_and(|p| matches!(p.vista, Vista::Lista(_))) {
+        assert!(Instant::now() < limite && h.query_by_label_contains("No se pudo").is_none(), "no hubo vista previa");
+        h.step();
+        thread::sleep(Duration::from_millis(20));
+    }
+    h.run_steps(2);
+    h.get_by_label_contains("10 × 4,");
+    pulsar(&mut h, "Cerrar");
+    pulsar(&mut h, "Convertir 1 archivo");
+    esperar_fin(&mut h, 60);
+    h.get_by_label("Listo: 1 archivo convertido.");
+    let plt = fs::read_to_string(c.ruta().join("logo.plt")).unwrap();
+    assert!(plt.starts_with("IN;") && plt.contains("SP2;") && plt.contains("PD"));
+
+    pulsar(&mut h, "Convertir más archivos");
+    h.state_mut().app.agregar(vec![c.ruta().join("logo.png")]);
+    esperar(&mut h, |h| !h.state().app.estado.revisando());
+    h.state_mut().app.estado.elegir("png", "eps");
+    h.run_steps(2);
+    pulsar(&mut h, "Convertir 1 archivo");
+    esperar_fin(&mut h, 60);
+    h.get_by_label("Listo: 1 archivo convertido.");
+    assert!(fs::read(c.ruta().join("logo.eps")).unwrap().starts_with(b"%!PS"));
+}

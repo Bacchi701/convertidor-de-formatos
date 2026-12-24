@@ -32,6 +32,7 @@ Sumar un formato es agregar una entrada a la tabla de formatos. Sumar un motor e
 | PDF a imagen o texto | PDFium | PDF a PNG, JPG, TXT |
 | Bordado | pystitch sobre Python portátil | Abre 43 formatos (PES, DST, JEF, EXP, VP3, HUS, XXX…) y guarda en 10 |
 | Imagen a bordado | vtracer separa las formas por color e Ink/Stitch crea las puntadas | PNG, JPG, SVG, AI, PDF a PES, DST, JEF y los demás |
+| Imagen a dibujo y corte | vtracer | PNG, JPG, PDF, AI a SVG, EPS, EMF, WMF, ODG, y a DXF y PLT para vinil |
 | Dibujo vectorial | LibreOffice Draw y un lector propio de DXF | SVG, EPS, EMF, WMF, ODG; abre además AI, CDR, CMX, DXF, VSDX, PUB |
 | Estampado DTF | ImageMagick y PDFium | PNG transparente con su medida real, a 300 ppp o más |
 | Comprimidos | libarchive, incluida en Windows (`archiveint.dll`) | ZIP, 7Z, TAR, TAR.GZ, TAR.XZ, RAR (lectura) |
@@ -62,6 +63,9 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 - Densidad del bordado automático: 1,3 a 2 puntadas por mm² de media, con puntos de hasta 7,75. Falta probarlo en tela.
 - Los otros 33 formatos de bordado solo se abren: no hay motor libre que los escriba.
 - LibreOffice pinta de blanco el fondo de los PDF que crea a partir de un dibujo. La ventana lo avisa.
+- De imagen a dibujo vectorial sale bien con logos de colores planos. Una foto queda como manchas de color.
+- El SVG creado de una imagen lleva líneas finas bajo las uniones de color, para que no se vean rendijas. Una cortadora podría seguirlas: para cortar, DXF o PLT.
+- PLT solo se puede crear.
 - EPS solo se puede crear, porque abrirlo exige Ghostscript.
 - DXF con sombreados (HATCH), sólidos 3D o formato binario se rechaza, para no entregar un plano incompleto.
 - Bordado: comprobado leyendo de nuevo cada archivo, sin probarlo en una máquina. 33 formatos que solo se abren no se probaron con archivos reales. Tampoco CDR, CMX, VSD, VSDX, PUB, CGM, WPG y FH.
@@ -76,6 +80,8 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 - **CSV entre Ink/Stitch y pystitch.** Su PES cambia los colores; el CSV conserva colores, saltos y cortes.
 - **El fondo se quita desde los bordes.** El mismo color encerrado en el dibujo sí se borda, para no perder los blancos de un logo.
 - **Ancho, colores y fondo los decide la persona.** Una imagen no dice cuánto medirá bordada. Viajan en `Contexto.bordado`.
+- **Cada color de vinil se corta aparte y sin solaparse.** Comparten el borde exacto. En DXF cada color es una capa, y en PLT una pluma.
+- **La medida del corte la elige la persona** si el original es una imagen; un dibujo conserva la suya.
 - **pystitch sin su codificador.** Varios de sus escritores estropean el diseño en silencio (SEW con saltos largos, DST con medidas cambiadas). `bordado.py` prepara las puntadas, y después se relee el archivo y se compara cada punto.
 - **Todo dibujo pasa por un SVG recortado.** LibreOffice exporta la página, no el dibujo, y podía cortarlo.
 - **DTF no es un formato.** Es un PNG preparado, por eso tiene identificador propio pero extensión `.png`.
