@@ -1,3 +1,4 @@
 /target/
 /motores/
 *.log
+/Convertidor.exe

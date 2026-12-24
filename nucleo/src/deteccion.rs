@@ -16,8 +16,27 @@ pub fn detectar(ruta: &Path) -> Result<&'static Formato> {
     let mut cola = Vec::new();
     a.seek(SeekFrom::Start(largo.saturating_sub(COLA)))?;
     a.take(COLA).read_to_end(&mut cola)?;
+    if office_cifrado(&cabeza, ruta)? {
+        return Err(Error::ConContrasena);
+    }
     let nombre = ruta.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     reconocer(&cabeza, &cola, por_nombre(&nombre)).ok_or(Error::NoReconocido)
+}
+
+/// Un DOCX, XLSX o PPTX con contraseña va dentro de un contenedor antiguo (OLE), en una entrada
+/// llamada `EncryptedPackage`. Los nombres están en el directorio, cuya posición da la cabecera.
+fn office_cifrado(c: &[u8], ruta: &Path) -> Result<bool> {
+    if !c.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) || c.len() < 52 {
+        return Ok(false);
+    }
+    let sector = 1u64 << u16::from_le_bytes([c[30], c[31]]).clamp(9, 12);
+    let directorio = u64::from(u32::from_le_bytes([c[48], c[49], c[50], c[51]]));
+    let mut a = File::open(ruta)?;
+    a.seek(SeekFrom::Start((directorio + 1) * sector))?;
+    let mut entradas = Vec::new();
+    a.take(4096).read_to_end(&mut entradas)?;
+    let nombre: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    Ok(contiene(&entradas, &nombre))
 }
 
 fn contiene(datos: &[u8], aguja: &[u8]) -> bool {
@@ -139,6 +158,22 @@ mod tests {
     #[test]
     fn texto_con_extension_de_foto_no_se_acepta() {
         assert_eq!(id(b"hola", "foto.png"), None);
+    }
+
+    #[test]
+    fn office_moderno_con_contrasena() {
+        let d = tempfile::tempdir().unwrap();
+        let mut v = vec![0u8; 2048];
+        v[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+        v[30] = 9;
+        v[48] = 1;
+        let ruta = d.path().join("secreto.docx");
+        std::fs::write(&ruta, &v).unwrap();
+        assert!(matches!(detectar(&ruta), Err(Error::NoReconocido)));
+        let nombre: Vec<u8> = "EncryptedPackage".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        v[1152..1152 + nombre.len()].copy_from_slice(&nombre);
+        std::fs::write(&ruta, &v).unwrap();
+        assert!(matches!(detectar(&ruta), Err(Error::ConContrasena)));
     }
 
     #[test]

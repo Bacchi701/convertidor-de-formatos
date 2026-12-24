@@ -1,6 +1,6 @@
 # Convertidor de formatos: arquitectura
 
-Estado: propuesta del 2026-12-23, pendiente de aprobación. Todavía no hay código.
+Aprobada el 2026-12-23. Describe lo que hay programado.
 
 ## Qué debe cumplir
 
@@ -16,8 +16,8 @@ app (ventana, egui)  ->  nucleo (lógica, sin ventana)  ->  motores (programas e
 ```
 
 - `nucleo`: crate de Rust sin interfaz. Detecta el formato real por su contenido, sabe qué conversiones existen, elige el motor, ejecuta y verifica.
-- `app`: crate con la ventana. Arrastrar archivos, elegir destino, ver progreso, cancelar. Conoce al núcleo; el núcleo no la conoce.
-- `motores/`: programas externos, dentro de la carpeta del proyecto. No se instalan en Windows.
+- `app`: crate con la ventana. Conoce al núcleo; el núcleo no la conoce. Dentro, `estado.rs` guarda los datos sin dibujar nada, `trabajador.rs` hace todo lo lento en otro hilo y `vista/` dibuja.
+- `motores/`: programas externos, dentro de la carpeta del proyecto. No se instalan en Windows ni van al repositorio.
 
 Sumar un formato es agregar una entrada a la tabla de formatos. Sumar un motor es implementar una interfaz (`Motor`) con dos operaciones: qué convierte y convertir.
 
@@ -25,14 +25,14 @@ Sumar un formato es agregar una entrada a la tabla de formatos. Sumar un motor e
 
 | Familia | Motor | Ejemplos |
 |---|---|---|
-| Imágenes | ImageMagick (Q16-HDRI) | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, HEIC, AVIF, PSD (lectura) |
+| Imágenes | ImageMagick (Q16-HDRI) | PNG, JPG, WebP, TIFF, BMP, GIF, ICO, HEIC, AVIF, PSD |
 | Audio y video | FFmpeg | MP4, MKV, WebM, MOV, AVI, GIF, MP3, WAV, FLAC, OGG, M4A |
 | Oficina | LibreOffice | DOCX, ODT, RTF, XLSX, ODS, CSV, PPTX, ODP y su paso a PDF |
 | Texto y libros | Pandoc | Markdown, HTML, EPUB, DOCX, LaTeX |
 | PDF a imagen o texto | PDFium | PDF a PNG, JPG, TXT |
-| Comprimidos | `tar.exe` de Windows | ZIP, 7Z, TAR, TAR.GZ |
+| Comprimidos | libarchive, incluida en Windows (`archiveint.dll`) | ZIP, 7Z, TAR, TAR.GZ, TAR.XZ, RAR (lectura) |
 
-Las listas exactas se confirman con pruebas sobre los programas descargados. La ventana solo ofrecerá conversiones que pasen esas pruebas.
+Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Markdown a PDF). Las rutas posibles están en `nucleo/src/conversion.rs`.
 
 ## Reglas contra la corrupción y la pérdida de calidad
 
@@ -48,6 +48,11 @@ Las listas exactas se confirman con pruebas sobre los programas descargados. La 
 - No toda pareja existe: un MP3 no puede ser un DOCX. Esas opciones no se muestran.
 - JPG no admite transparencia y siempre pierde algo. Pasar de JPG a PNG no recupera lo perdido.
 - PDF a Word da texto editable, pero el diseño puede cambiar.
+- LibreOffice tarda varios segundos en arrancar, así que cada documento de Office tarda al menos eso.
+- Las imágenes de 16 bits bajan a 8 en WebP, BMP, QOI y TGA. TIFF, PSD y JPEG 2000 no conservan los datos de la cámara. La ventana lo avisa.
+- Un SVG se convierte en imagen de tamaño fijo, también al pasar a PDF.
+- Se rechazan los comprimidos con enlaces de Linux, para no perderlos sin avisar.
+- Sin probar con archivos reales: fotos RAW (DNG, CR2, NEF, ARW), XCF, RAR creados con WinRAR y archivos de varios GB.
 - Archivos protegidos con contraseña o DRM quedan fuera.
 - Fuera de la primera versión: MOBI/AZW, CAD y modelos 3D.
 
@@ -55,10 +60,14 @@ Las listas exactas se confirman con pruebas sobre los programas descargados. La 
 
 - **Rust con egui.** Encaja con las reglas del proyecto para Rust y da una ventana ligera. Alternativas: Electron pesa mucho más; C# con el compilador incluido en Windows evita descargas, pero ese compilador se quedó en una versión antigua del lenguaje.
 - **Motores ya probados en vez de decodificadores propios.** Escribirlos sería la mayor fuente de archivos corruptos.
+- **libarchive en vez de `tar.exe`.** `tar.exe` se cierra con nombres que llevan emojis o chino. Además, así nada se extrae al disco.
+- **PDFium y libarchive van dentro del programa.** Son bibliotecas, no ejecutables. Es la excepción a la regla siguiente.
+- **Los documentos no son de fiar.** LibreOffice trabaja sin macros ni enlaces externos, Pandoc en modo aislado y FFmpeg sin acceso a internet.
+- **Una conversión a la vez.** Los motores ya usan todos los núcleos y LibreOffice no admite dos a la vez con el mismo perfil.
 - **Motores como programas separados.** Si uno falla con un archivo dañado, no cierra la ventana. Si el programa se distribuye, hay que cumplir sus licencias (FFmpeg y Pandoc son GPL).
 
 ## Pruebas
 
-- Núcleo: pruebas automáticas de detección, tabla de conversiones, nombres de salida y limpieza de temporales.
-- Conversiones: una prueba real por cada pareja ofrecida, que vuelve a abrir el resultado.
-- Imágenes sin pérdida: comparación píxel a píxel.
+- `cargo test --workspace` usa los motores reales, incluida la ventana de punta a punta.
+- `cargo test -p nucleo --test oficina -- --include-ignored` añade todas las parejas de LibreOffice (unos 10 minutos).
+- Las imágenes sin pérdida se comparan píxel a píxel, y el audio sin pérdida muestra a muestra. Esa comprobación también se hace en cada conversión real.

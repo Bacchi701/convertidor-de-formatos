@@ -1,0 +1,28 @@
+# Convertidor de formatos
+
+Programa de escritorio para Windows que convierte imágenes, audio, video, documentos, hojas de cálculo, presentaciones y comprimidos. Funciona sin internet y no modifica los archivos originales.
+
+## Usarlo
+
+Abre `Convertidor.exe`. Necesita la carpeta `motores/` a su lado.
+
+## Preparar el proyecto en otro equipo
+
+El repositorio no incluye `motores/` por su tamaño (unos 2 GB). Hacen falta Rust, las herramientas de compilación de Visual C++ y estos programas, cada uno extraído en su carpeta:
+
+| Carpeta | Programa | Versión usada |
+|---|---|---|
+| `motores/imagemagick/magick.exe` | ImageMagick portable Q16-HDRI x64 | 7.1.2-38 |
+| `motores/ffmpeg/bin/ffmpeg.exe` y `ffprobe.exe` | FFmpeg essentials (gyan.dev) | 9.1 |
+| `motores/libreoffice/program/soffice.com` | LibreOffice, extraído con `msiexec /a` | 26.8.4 |
+| `motores/pandoc/pandoc.exe` | Pandoc | 3.15 |
+| `motores/pdfium/bin/pdfium.dll` | PDFium (bblanchon/pdfium-binaries) | 162.0.8230.0 |
+
+Para crear el programa:
+
+```powershell
+cargo build --release
+Copy-Item target\release\convertidor.exe Convertidor.exe
+```
+
+El diseño y sus porqués están en [ARQUITECTURA.md](ARQUITECTURA.md).

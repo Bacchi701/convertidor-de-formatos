@@ -84,7 +84,10 @@ struct Mundo {
 }
 
 fn pantalla(tamano: [f32; 2]) -> Harness<'static, Mundo> {
-    let app = Aplicacion::nueva(conversor_falso(), "motores".into(), Arc::new(|| {}));
+    pantalla_con(tamano, Aplicacion::nueva(conversor_falso(), "motores".into(), Arc::new(|| {})))
+}
+
+fn pantalla_con(tamano: [f32; 2], app: Aplicacion) -> Harness<'static, Mundo> {
     Harness::builder().with_size(egui::vec2(tamano[0], tamano[1])).build_ui_state(
         |ui, m: &mut Mundo| {
             if !m.instalado {
@@ -221,3 +224,4 @@ fn cerrar_mientras_convierte_pide_confirmacion() {
 }
 
 mod capturas;
+mod reales;

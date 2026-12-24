@@ -9,6 +9,8 @@ pub enum Error {
     Cancelado,
     #[error("No reconozco este tipo de archivo.")]
     NoReconocido,
+    #[error("Este archivo tiene contraseña. Quítala antes de convertirlo.")]
+    ConContrasena,
     #[error("El archivo está vacío.")]
     Vacio,
     #[error("No se puede convertir de {0} a {1}.")]
