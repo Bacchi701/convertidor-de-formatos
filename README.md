@@ -29,3 +29,7 @@ Copy-Item target\release\convertidor.exe Convertidor.exe
 ```
 
 El diseño y sus porqués están en [ARQUITECTURA.md](ARQUITECTURA.md).
+
+## Llevarlo a otro PC
+
+`Convertidor-portatil.zip` (no va al repositorio) contiene la carpeta `Convertidor` con `Convertidor.exe`, `motores/` y las bibliotecas de Visual C++: `vcruntime140.dll`, `vcruntime140_1.dll` y `msvcp140.dll` junto al programa, y `vcomp140.dll` en `motores/imagemagick/`. Hay que volver a crearlo con cada versión nueva.
