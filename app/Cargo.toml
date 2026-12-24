@@ -1,0 +1,12 @@
+[package]
+name = "convertidor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eframe = "0.38.1"
+nucleo = { path = "../nucleo" }
+rfd = "0.18"
+
+[dev-dependencies]
+egui_kittest = "0.38.1"
