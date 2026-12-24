@@ -34,6 +34,20 @@ impl Formato {
     }
 }
 
+/// Formatos que guardan contornos para una cortadora, sin relleno.
+pub fn es_de_corte(f: &Formato) -> bool {
+    matches!(f.id, "dxf" | "plt")
+}
+
+/// ¿Hay que preguntar la medida, los colores y el fondo? Una imagen no dice cuánto medirá en tela.
+pub fn pide_medida(de: &Formato, a: &Formato) -> bool {
+    match a.familia {
+        Familia::Bordado => de.familia != Familia::Bordado,
+        // Los dibujos ya traen su medida real; Illustrator llega convertido en imagen.
+        _ => es_de_corte(a) && (de.familia != Familia::Vectorial || de.id == "ai"),
+    }
+}
+
 /// Formatos cerrados, sin motor libre que los abra, y cómo sacar el diseño de ellos.
 pub fn formato_cerrado(nombre: &str) -> Option<&'static str> {
     const DE: &[(&str, &str)] = &[
@@ -90,7 +104,8 @@ pub static FORMATOS: &[Formato] = &[
     f("ai", "AI", "Diseño de Adobe Illustrator", Vectorial, &[], false),
     f("cdr", "CDR", "Diseño de CorelDRAW", Vectorial, &[], false),
     f("cmx", "CMX", "Diseño de Corel para compartir", Vectorial, &[], false),
-    f("dxf", "DXF", "Plano de AutoCAD, también para corte", Vectorial, &[], false),
+    f("dxf", "DXF", "Contornos para cortar vinil textil, y planos de AutoCAD", Vectorial, &[], false),
+    f("plt", "PLT (HPGL)", "Contornos para plotters de corte de vinil", Vectorial, &["hpgl"], false),
     f("vsdx", "Visio (VSDX)", "Diagrama de Visio", Vectorial, &[], false),
     f("vsd", "Visio antiguo (VSD)", "Diagrama de Visio 2003 a 2010", Vectorial, &[], false),
     f("pub", "Publisher (PUB)", "Publicación de Microsoft Publisher", Vectorial, &[], false),

@@ -1,7 +1,7 @@
 //! Elige la ruta, convierte en una carpeta temporal y solo entrega resultados completos.
 use crate::{
     Contexto, Error, Formato, Motor, Result, Trabajo, detectar,
-    formato::{FORMATOS, Familia, por_id},
+    formato::{FORMATOS, Familia, es_de_corte, por_id},
     motores,
 };
 use std::{fs, io, path::{Path, PathBuf}};
@@ -43,10 +43,14 @@ impl Conversor {
         let intermedios: &[&[&str]] = match de.familia {
             Familia::Documento if de.id == "pdf" && a.familia == Familia::Bordado => &[&["png"]],
             Familia::Vectorial if a.familia == Familia::Bordado => &[&["svg"], &["pdf", "png"]],
+            // Un bordado son puntadas, no contornos que cortar.
+            Familia::Bordado if es_de_corte(a) => &[],
+            Familia::Imagen if a.familia == Familia::Vectorial => &[&["svg"]],
+            Familia::Documento if de.id == "pdf" && a.familia == Familia::Vectorial => &[&["png"], &["png", "svg"]],
             Familia::Documento if a.familia == Familia::Imagen => &[&["pdf"], &["docx", "pdf"], &["png"]],
             Familia::Documento => &[&["docx"]],
             Familia::Vectorial | Familia::Bordado if matches!(a.familia, Familia::Imagen | Familia::Vectorial) || a.id == "pdf" => {
-                &[&["svg"], &["pdf"], &["pdf", "png"]]
+                &[&["svg"], &["pdf"], &["pdf", "png"], &["pdf", "png", "svg"]]
             }
             Familia::Hoja | Familia::Presentacion if a.familia == Familia::Imagen || a.id == "txt" => &[&["pdf"]],
             _ => &[],
@@ -97,6 +101,12 @@ impl Conversor {
         }
         if de.familia == Familia::Vectorial && a.familia == Familia::Imagen {
             v.push("El dibujo pasa a ser una imagen de tamaño fijo.");
+        }
+        if a.familia == Familia::Vectorial && (matches!(de.familia, Familia::Imagen | Familia::Documento) || de.id == "ai") {
+            v.push("El dibujo se crea siguiendo los colores. Sale bien con logos y dibujos planos, y mal con fotos, sombras o letras muy pequeñas.");
+        }
+        if es_de_corte(a) {
+            v.push("Solo guarda los contornos para cortar, sin relleno. Cada color queda aparte.");
         }
         if de.familia == Familia::Vectorial && a.id == "pdf" && de.id != "ai" {
             v.push("El PDF lleva fondo blanco. Si necesitas transparencia, elige PNG para DTF o SVG.");
