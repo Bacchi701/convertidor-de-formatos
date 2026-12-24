@@ -1,0 +1,123 @@
+//! Dibuja la pantalla real a PNG, sin abrir ventanas:
+//! `CONVERTIDOR_CAPTURA=carpeta cargo test -p convertidor capturas -- --ignored`
+use crate::{
+    app::Aplicacion,
+    estado::{Detectado, Estado, Opcion, Situacion},
+    tema, vista,
+};
+use eframe::egui;
+use egui_kittest::{Harness, kittest::Queryable};
+use nucleo::{Conversor, Resultado, por_id};
+use std::{path::PathBuf, sync::Arc};
+
+fn det(nombre: &str, id: &str, tamano: u64, destinos: &[&str]) -> Detectado {
+    let de = por_id(id).unwrap();
+    let conversor = Conversor::con_motores(vec![]);
+    Detectado {
+        ruta: PathBuf::from("C:\\Usuarios\\Ana\\Imágenes").join(nombre),
+        tamano,
+        formato: Ok(de),
+        opciones: destinos
+            .iter()
+            .map(|d| {
+                let a = por_id(d).unwrap();
+                Opcion { formato: a, avisos: conversor.avisos(de, a) }
+            })
+            .collect(),
+    }
+}
+
+fn con_archivos() -> Estado {
+    let img = ["jpg", "pdf", "webp", "bmp", "tiff", "gif", "ico", "avif"];
+    let mut e = Estado::default();
+    e.empezar_revision();
+    e.agregar(det("Cumpleaños de la abuela.png", "png", 2_400_000, &img));
+    e.agregar(det("foto de las vacaciones en la montaña con toda la familia reunida, versión final definitiva.jpg", "png", 5_900_000, &img));
+    e.agregar(det("plano.png", "png", 340_000, &img));
+    e.agregar(det("canción.wav", "wav", 41_000_000, &["mp3", "flac", "m4a"]));
+    let mut roto = det("contrato.pdf", "pdf", 0, &[]);
+    roto.formato = Err("El archivo está vacío.".into());
+    e.agregar(roto);
+    e.terminar_revision(vec![]);
+    e
+}
+
+fn capturar(nombre: &str, tamano: [f32; 2], escala: f32, estado: Estado, preparar: impl Fn(&mut Harness<'_, (Aplicacion, bool)>)) {
+    let carpeta = PathBuf::from(std::env::var_os("CONVERTIDOR_CAPTURA").expect("define CONVERTIDOR_CAPTURA"));
+    std::fs::create_dir_all(&carpeta).unwrap();
+    for (tema_egui, sufijo) in [(egui::Theme::Light, "claro"), (egui::Theme::Dark, "oscuro")] {
+        let mut app = Aplicacion::nueva(Conversor::con_motores(vec![]), "motores".into(), Arc::new(|| {}));
+        app.estado = estado.clone();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(tamano[0], tamano[1]))
+            .with_pixels_per_point(escala)
+            .with_theme(tema_egui)
+            .wgpu()
+            .with_render_cursor(false)
+            .build_ui_state(
+                |ui, (app, instalado): &mut (Aplicacion, bool)| {
+                    if !*instalado {
+                        tema::instalar(ui.ctx());
+                        *instalado = true;
+                    }
+                    vista::mostrar(ui, &app.estado, &mut app.local, false);
+                },
+                (app, false),
+            );
+        h.run_steps(3);
+        if sufijo == "claro" {
+            preparar(&mut h);
+        } else if nombre == "05-selector" {
+            h.get_by_label("Elegir formato para las 3 imágenes PNG").click();
+            h.run_steps(4);
+        }
+        h.run_steps(3);
+        h.render().expect("dibujar").save(carpeta.join(format!("{nombre}-{sufijo}.png"))).unwrap();
+    }
+}
+
+
+#[test]
+#[ignore = "solo para revisar el diseño a ojo"]
+fn capturas() {
+    let nada = |_: &mut Harness<'_, (Aplicacion, bool)>| {};
+    let t = [900.0, 700.0];
+    capturar("01-vacio", t, 1.0, Estado::default(), nada);
+
+    let mut elegido = con_archivos();
+    elegido.elegir("png", "jpg");
+    capturar("02-opciones", t, 1.0, elegido.clone(), nada);
+    capturar("02b-opciones-minimo-x15", [720.0, 560.0], 1.5, con_archivos(), nada);
+    // Ventana mínima (720 × 560) con el zoom al doble, más el margen de la prueba.
+    capturar("02c-zoom-x2", [376.0, 296.0], 2.0, elegido.clone(), nada);
+
+    let mut convirtiendo = elegido.clone();
+    convirtiendo.elegir("wav", "mp3");
+    let tareas = convirtiendo.iniciar();
+    let listo = |n: &str| Situacion::Listo(Resultado { ruta: PathBuf::from("C:\\x").join(n), archivos: 1 });
+    convirtiendo.terminar(tareas[0].id, listo("Cumpleaños de la abuela.jpg"));
+    convirtiendo.progreso(tareas[1].id, Some(0.45));
+    capturar("03-convirtiendo", t, 1.0, convirtiendo.clone(), nada);
+
+    let mut fin = convirtiendo;
+    fin.terminar(tareas[1].id, listo("foto de las vacaciones.jpg"));
+    fin.terminar(
+        tareas[2].id,
+        Situacion::Fallo { mensaje: "El archivo parece dañado.".into(), detalle: Some("magick: corrupt image".into()) },
+    );
+    fin.terminar(tareas[3].id, listo("canción.mp3"));
+    fin.fin_tanda();
+    capturar("04-terminado", t, 1.0, fin.clone(), nada);
+    capturar("04b-terminado-zoom-x2", [376.0, 296.0], 2.0, fin, nada);
+    capturar("06-teclado", t, 1.0, con_archivos(), |h| {
+        for _ in 0..2 {
+            h.key_press(egui::Key::Tab);
+            h.run_steps(2);
+        }
+    });
+
+    capturar("05-selector", [720.0, 560.0], 1.0, con_archivos(), |h| {
+        h.get_by_label("Elegir formato para las 3 imágenes PNG").click();
+        h.run_steps(4);
+    });
+}

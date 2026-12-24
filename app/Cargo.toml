@@ -9,4 +9,5 @@ nucleo = { path = "../nucleo" }
 rfd = "0.18"
 
 [dev-dependencies]
-egui_kittest = "0.38.1"
+egui_kittest = { version = "0.38.1", features = ["wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
