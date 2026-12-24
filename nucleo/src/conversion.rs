@@ -81,6 +81,21 @@ impl Conversor {
         if a.id == "jpg" && de.familia == Familia::Imagen {
             v.push("JPG no guarda transparencia: esas zonas quedarán blancas.");
         }
+        if de.familia == Familia::Imagen {
+            // Las fotos RAW, TIFF y PSD son las que suelen traer 16 bits por color.
+            if ["tiff", "psd", "dng", "cr2", "nef", "arw", "xcf"].contains(&de.id) && ["webp", "bmp", "qoi", "tga"].contains(&a.id) {
+                v.push("Si tu imagen tiene 16 bits por color, se guardará con 8.");
+            }
+            if ["tiff", "psd", "jp2"].contains(&a.id) {
+                v.push("No se conservan los datos de la cámara, como la fecha o el lugar de la foto.");
+            }
+            if de.id == "svg" {
+                v.push("El dibujo pasa a ser una imagen de tamaño fijo.");
+            }
+        }
+        if a.familia == Familia::Imagen && matches!(de.familia, Familia::Documento | Familia::Hoja | Familia::Presentacion) {
+            v.push("Cada página se guarda como una imagen con calidad de impresión (300 ppp).");
+        }
         if de.con_perdida && !a.con_perdida && de.familia == a.familia {
             v.push("No se pierde nada más, pero tampoco se recupera la calidad que el original ya perdió.");
         }
