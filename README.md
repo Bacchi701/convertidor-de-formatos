@@ -1,6 +1,6 @@
 # Convertidor de formatos
 
-Programa de escritorio para Windows que convierte imágenes, audio, video, documentos, hojas de cálculo, presentaciones y comprimidos. Funciona sin internet y no modifica los archivos originales.
+Programa de escritorio para Windows que convierte imágenes, dibujos vectoriales, bordados, audio, video, documentos, hojas de cálculo, presentaciones y comprimidos. Funciona sin internet y no modifica los archivos originales.
 
 ## Usarlo
 
@@ -16,6 +16,8 @@ El repositorio no incluye `motores/` por su tamaño (unos 2 GB). Hacen falta Rus
 | `motores/ffmpeg/bin/ffmpeg.exe` y `ffprobe.exe` | FFmpeg essentials (gyan.dev) | 9.1 |
 | `motores/libreoffice/program/soffice.com` | LibreOffice, extraído con `msiexec /a` | 26.8.4 |
 | `motores/pandoc/pandoc.exe` | Pandoc | 3.15 |
+| `motores/bordado/python.exe` | Python embebible x64, con `Lib` añadido como línea en `python314._pth` | 3.14.11 |
+| `motores/bordado/Lib/pystitch` | pystitch (rueda de PyPI extraída) | 1.0.1 |
 | `motores/pdfium/bin/pdfium.dll` | PDFium (bblanchon/pdfium-binaries) | 162.0.8230.0 |
 
 Para crear el programa:

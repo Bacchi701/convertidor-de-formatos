@@ -30,6 +30,9 @@ Sumar un formato es agregar una entrada a la tabla de formatos. Sumar un motor e
 | Oficina | LibreOffice | DOCX, ODT, RTF, XLSX, ODS, CSV, PPTX, ODP y su paso a PDF |
 | Texto y libros | Pandoc | Markdown, HTML, EPUB, DOCX, LaTeX |
 | PDF a imagen o texto | PDFium | PDF a PNG, JPG, TXT |
+| Bordado | pystitch sobre Python portátil | Abre 43 formatos (PES, DST, JEF, EXP, VP3, HUS, XXX…) y guarda en 10 |
+| Dibujo vectorial | LibreOffice Draw y un lector propio de DXF | SVG, EPS, EMF, WMF, ODG; abre además AI, CDR, CMX, DXF, VSDX, PUB |
+| Estampado DTF | ImageMagick y PDFium | PNG transparente con su medida real, a 300 ppp o más |
 | Comprimidos | libarchive, incluida en Windows (`archiveint.dll`) | ZIP, 7Z, TAR, TAR.GZ, TAR.XZ, RAR (lectura) |
 
 Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Markdown a PDF). Las rutas posibles están en `nucleo/src/conversion.rs`.
@@ -53,6 +56,12 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 - Un SVG se convierte en imagen de tamaño fijo, también al pasar a PDF.
 - Se rechazan los comprimidos con enlaces de Linux, para no perderlos sin avisar.
 - Sin probar con archivos reales: fotos RAW (DNG, CR2, NEF, ARW), XCF, RAR creados con WinRAR y archivos de varios GB.
+- JEF+, JAN, EMB, ART, OFM y PXF son formatos cerrados sin motor libre. El programa explica cómo exportarlos.
+- De imagen a bordado no se ofrece: decidir puntadas, densidad y orden necesita un programa de digitalizar.
+- LibreOffice pinta de blanco el fondo de los PDF que crea a partir de un dibujo. La ventana lo avisa.
+- EPS solo se puede crear, porque abrirlo exige Ghostscript.
+- DXF con sombreados (HATCH), sólidos 3D o formato binario se rechaza, para no entregar un plano incompleto.
+- Bordado: comprobado leyendo de nuevo cada archivo, sin probarlo en una máquina. 33 formatos que solo se abren no se probaron con archivos reales. Tampoco CDR, CMX, VSD, VSDX, PUB, CGM, WPG y FH.
 - Archivos protegidos con contraseña o DRM quedan fuera.
 - Fuera de la primera versión: MOBI/AZW, CAD y modelos 3D.
 
@@ -60,6 +69,9 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 
 - **Rust con egui.** Encaja con las reglas del proyecto para Rust y da una ventana ligera. Alternativas: Electron pesa mucho más; C# con el compilador incluido en Windows evita descargas, pero ese compilador se quedó en una versión antigua del lenguaje.
 - **Motores ya probados en vez de decodificadores propios.** Escribirlos sería la mayor fuente de archivos corruptos.
+- **pystitch sin su codificador.** Varios de sus escritores estropean el diseño en silencio (SEW con saltos largos, DST con medidas cambiadas). `bordado.py` prepara las puntadas, y después se relee el archivo y se compara cada punto.
+- **Todo dibujo pasa por un SVG recortado.** LibreOffice exporta la página, no el dibujo, y podía cortarlo.
+- **DTF no es un formato.** Es un PNG preparado, por eso tiene identificador propio pero extensión `.png`.
 - **libarchive en vez de `tar.exe`.** `tar.exe` se cierra con nombres que llevan emojis o chino. Además, así nada se extrae al disco.
 - **PDFium y libarchive van dentro del programa.** Son bibliotecas, no ejecutables. Es la excepción a la regla siguiente.
 - **Los documentos no son de fiar.** LibreOffice trabaja sin macros ni enlaces externos, Pandoc en modo aislado y FFmpeg sin acceso a internet.

@@ -16,9 +16,9 @@ const NO_CREADA: &str = "No se pudo crear la imagen en ese formato.";
 /// Marca la capa de los PSD propios: al leerlos se usa esa capa, que es exacta.
 const CAPA: &str = "convertidor";
 const SALIDAS: &[&str] = &[
-    "png", "jpg", "webp", "tiff", "bmp", "gif", "ico", "avif", "jxl", "psd", "tga", "jp2", "qoi", "pdf",
+    "png", "jpg", "webp", "tiff", "bmp", "gif", "ico", "avif", "jxl", "psd", "tga", "jp2", "qoi", "pdf", "dtf",
 ];
-const SIN_PERDIDA: &[&str] = &["png", "tiff", "webp", "bmp", "qoi", "tga", "jxl", "jp2", "psd"];
+const SIN_PERDIDA: &[&str] = &["png", "dtf", "tiff", "webp", "bmp", "qoi", "tga", "jxl", "jp2", "psd"];
 const CON_PERFIL: &[&str] = &["png", "jpg", "webp", "tiff", "avif", "jxl", "psd"];
 const CON_CMYK: &[&str] = &["jpg", "tiff", "psd", "pdf"];
 
@@ -26,7 +26,7 @@ pub struct Imagen;
 
 impl Motor for Imagen {
     fn convierte(&self, de: &Formato, a: &Formato) -> bool {
-        de.familia == Familia::Imagen && de.id != a.id && SALIDAS.contains(&a.id)
+        (de.familia == Familia::Imagen || de.id == "svg") && de.id != a.id && SALIDAS.contains(&a.id)
     }
 
     fn convertir(&self, t: &Trabajo, ctx: &Contexto) -> Result<()> {
@@ -171,6 +171,7 @@ fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
     let mut origen = m.identificar(&base, de != "psd")?;
 
     let mut args: Vec<String> = Vec::new();
+    let mut ppp_dtf = 300.0;
     let mut spec = base.clone();
     match de {
         "psd" => {
@@ -189,10 +190,16 @@ fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
             origen.truncate(1);
         }
         "svg" => {
-            // Los dibujos pequeños se rasterizan a unos 2000 px en su lado largo.
-            let largo = origen[0].ancho.max(origen[0].alto).max(1);
-            let densidad = (96.0 * 2000.0 / f64::from(largo)).max(96.0).ceil();
-            args.extend(["-background".into(), "none".into(), "-density".into(), densidad.to_string()]);
+            // Los dibujos pequeños se rasterizan a unos 2000 px en su lado largo; para estampar,
+            // al menos a 300 ppp y 3000 px. La resolución se guarda, así que se imprime a su medida real.
+            let largo = f64::from(origen[0].ancho.max(origen[0].alto).max(1));
+            let densidad = if a == "dtf" {
+                (96.0 * 3000.0 / largo).max(300.0).min(96.0 * 14_000.0 / largo)
+            } else {
+                (96.0 * 2000.0 / largo).max(96.0)
+            };
+            ppp_dtf = densidad.ceil();
+            args.extend(["-background".into(), "none".into(), "-density".into(), ppp_dtf.to_string()]);
         }
         "xcf" => args.extend(["-background", "none"].map(String::from)),
         _ => {}
@@ -213,11 +220,23 @@ fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
         op(&["-clamp"]);
     }
     op(&["-auto-orient", "+repage"]);
+    if a == "dtf" {
+        op(&["-units", "PixelsPerInch", "-density", &ppp_dtf.to_string()]);
+    }
 
     let c = &origen[0];
     let cmyk = c.espacio == "CMYK";
     let con_icc = c.perfiles.split(',').any(|p| p == "icc" || p == "icm");
-    let convertir_color = if cmyk { !CON_CMYK.contains(&a) } else { con_icc && !CON_PERFIL.contains(&a) };
+    // Para estampar todo va en RGB con el perfil sRGB puesto.
+    let convertir_color = if a == "dtf" { false } else if cmyk { !CON_CMYK.contains(&a) } else { con_icc && !CON_PERFIL.contains(&a) };
+    if a == "dtf" {
+        fs::copy(m.ctx.programa("imagemagick/sRGB.icc")?, m.dir.join("srgb.icc"))?;
+        // Sin perfil propio se pasa primero a RGB; con perfil, la conversión la hace -profile.
+        if !con_icc {
+            op(&["-colorspace", "sRGB", "-type", if c.alfa { "TrueColorAlpha" } else { "TrueColor" }]);
+        }
+        op(&["-profile", "srgb.icc"]);
+    }
     if convertir_color {
         if con_icc {
             fs::copy(m.ctx.programa("imagemagick/sRGB.icc")?, m.dir.join("srgb.icc"))?;
@@ -230,7 +249,7 @@ fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
         op(&["-background", "white", "-alpha", "remove", "-alpha", "off"]);
     }
     let maximo = match a {
-        "webp" | "bmp" | "qoi" | "tga" | "gif" | "ico" | "jpg" => 8,
+        "webp" | "bmp" | "qoi" | "tga" | "gif" | "ico" | "jpg" | "dtf" => 8,
         "tiff" => 64,
         _ => 16,
     };
@@ -255,6 +274,11 @@ fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
         // Los cuadros ya están completos: cada uno reemplaza al anterior.
         op(&["-set", "dispose", "Background"]);
     }
+    // RSVG entrega valores con decimales que ningún formato guarda; sin redondearlos en la
+    // referencia, la comprobación píxel a píxel falla en los bordes suavizados.
+    if de == "svg" {
+        op(&["-define", "quantum:format=unsigned"]);
+    }
     op(&["miff:ref.miff"]);
     let s = m.leer(&args)?;
     if !m.dir.join("ref.miff").is_file() {
@@ -276,9 +300,14 @@ fn opciones(a: &str) -> &'static [&'static str] {
     }
 }
 
+/// Nombre del codificador de magick. DTF es un PNG de 8 bits con transparencia.
+fn prefijo(a: &str) -> &str {
+    if a == "dtf" { "png32" } else { a }
+}
+
 /// Codifica `entrada` (ya preparada, dentro de `dir`) como `salida`, con las opciones del formato.
 pub(super) fn codificar(ctx: &Contexto, dir: &Path, entrada: &[&str], a: &str, salida: &str) -> Result<()> {
-    let destino = format!("{a}:{salida}");
+    let destino = format!("{}:{salida}", prefijo(a));
     let mut args = entrada.to_vec();
     args.extend(opciones(a));
     args.push(&destino);
@@ -308,9 +337,10 @@ fn crear_imagen(m: &Magick, t: &Trabajo, refs: &[Cuadro]) -> Result<()> {
     let mut nombres = Vec::with_capacity(n);
     for (i, c) in refs.iter().enumerate() {
         m.ctx.comprobar_cancelacion()?;
-        let nombre = if n == 1 { format!("resultado.{a}") } else { format!("resultado-{i:05}.{a}") };
+        let ext = t.a.extension();
+        let nombre = if n == 1 { format!("resultado.{ext}") } else { format!("resultado-{i:05}.{ext}") };
         let referencia = if n == 1 { "miff:ref.miff".to_string() } else { format!("miff:ref.miff[{i}]") };
-        let destino = format!("{a}:{nombre}");
+        let destino = format!("{}:{nombre}", prefijo(a));
         let mut resultado = destino.clone();
         if a == "psd" {
             escribir_psd(m, c, &referencia, &nombre)?;

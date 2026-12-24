@@ -41,8 +41,11 @@ impl Conversor {
             return Some(vec![(m, a)]);
         }
         let intermedios: &[&[&str]] = match de.familia {
-            Familia::Documento if a.familia == Familia::Imagen => &[&["pdf"], &["docx", "pdf"]],
+            Familia::Documento if a.familia == Familia::Imagen => &[&["pdf"], &["docx", "pdf"], &["png"]],
             Familia::Documento => &[&["docx"]],
+            Familia::Vectorial | Familia::Bordado if matches!(a.familia, Familia::Imagen | Familia::Vectorial) || a.id == "pdf" => {
+                &[&["svg"], &["pdf"], &["pdf", "png"]]
+            }
             Familia::Hoja | Familia::Presentacion if a.familia == Familia::Imagen || a.id == "txt" => &[&["pdf"]],
             _ => &[],
         };
@@ -89,9 +92,32 @@ impl Conversor {
             if ["tiff", "psd", "jp2"].contains(&a.id) {
                 v.push("No se conservan los datos de la cámara, como la fecha o el lugar de la foto.");
             }
-            if de.id == "svg" {
-                v.push("El dibujo pasa a ser una imagen de tamaño fijo.");
+        }
+        if de.familia == Familia::Vectorial && a.familia == Familia::Imagen {
+            v.push("El dibujo pasa a ser una imagen de tamaño fijo.");
+        }
+        if de.familia == Familia::Vectorial && a.id == "pdf" && de.id != "ai" {
+            v.push("El PDF lleva fondo blanco. Si necesitas transparencia, elige PNG para DTF o SVG.");
+        }
+        if de.familia == Familia::Bordado && a.familia != Familia::Bordado {
+            v.push("Es una vista del diseño para mostrar o imprimir. No sirve para bordar.");
+        }
+        if a.familia == Familia::Bordado {
+            v.push("Las puntadas se conservan. Haz una prueba en tu máquina antes de bordar la prenda final.");
+            if ["dst", "exp", "u01"].contains(&a.id) {
+                v.push("Este formato no guarda los colores de los hilos. Anótalos antes.");
+            } else if ["dst", "exp", "u01"].contains(&de.id) {
+                v.push("El original no trae los colores de los hilos, así que tendrás que elegirlos en la máquina.");
+            } else if ["jef", "sew", "pec"].contains(&a.id) {
+                v.push("Usa la paleta de hilos de la marca: los colores pueden cambiar un poco.");
             }
+        }
+        if a.id == "dtf" {
+            v.push(if de.familia == Familia::Imagen {
+                "Se imprime a 300 ppp: una imagen de 3000 píxeles de ancho mide 25 cm. El fondo no se quita solo."
+            } else {
+                "Sale a la medida real del diseño y con fondo transparente. Si el diseño trae un fondo, no se quita."
+            });
         }
         if a.familia == Familia::Imagen && matches!(de.familia, Familia::Documento | Familia::Hoja | Familia::Presentacion) {
             v.push("Cada página se guarda como una imagen con calidad de impresión (300 ppp).");
@@ -111,21 +137,27 @@ impl Conversor {
         // Se borra sola al salir, también si hay un error.
         let temporal = tempfile::Builder::new().prefix(".convertidor-").tempdir_in(carpeta)?;
 
-        let mut entrada = origen.to_path_buf();
+        let mut entradas = vec![origen.to_path_buf()];
         let mut formato = de;
-        let mut salida = PathBuf::new();
         for (i, (motor, siguiente)) in pasos.into_iter().enumerate() {
-            ctx.comprobar_cancelacion()?;
-            salida = temporal.path().join(format!("s{i}"));
-            let auxiliar = temporal.path().join(format!("x{i}"));
-            fs::create_dir(&salida)?;
-            fs::create_dir(&auxiliar)?;
-            motor.convertir(&Trabajo { origen: &entrada, de: formato, a: siguiente, salida: &salida, auxiliar: &auxiliar }, ctx)?;
-            entrada = listar(&salida)?.into_iter().next().expect("listar exige al menos uno");
+            // Un paso puede dar varios archivos (las páginas de un dibujo): todos siguen adelante.
+            let mut creados = Vec::new();
+            for (j, entrada) in entradas.iter().enumerate() {
+                ctx.comprobar_cancelacion()?;
+                let salida = temporal.path().join(format!("s{i}-{j}"));
+                let auxiliar = temporal.path().join(format!("x{i}-{j}"));
+                fs::create_dir(&salida)?;
+                fs::create_dir(&auxiliar)?;
+                motor.convertir(&Trabajo { origen: entrada, de: formato, a: siguiente, salida: &salida, auxiliar: &auxiliar }, ctx)?;
+                creados.extend(listar(&salida)?);
+                // Libera ya los intermedios, que pueden pesar mucho.
+                let _ = fs::remove_dir_all(&auxiliar);
+            }
+            entradas = creados;
             formato = siguiente;
         }
         ctx.comprobar_cancelacion()?;
-        entregar(&listar(&salida)?, origen, de, a, carpeta)
+        entregar(&entradas, origen, de, a, carpeta)
     }
 }
 
@@ -148,14 +180,14 @@ fn listar(dir: &Path) -> Result<Vec<PathBuf>> {
 fn entregar(archivos: &[PathBuf], origen: &Path, de: &Formato, a: &Formato, carpeta: &Path) -> Result<Resultado> {
     let base = nombre_base(origen, de);
     if let [unico] = archivos {
-        let ruta = mover_sin_pisar(unico, carpeta, &base, &format!(".{}", a.id))?;
+        let ruta = mover_sin_pisar(unico, carpeta, &base, &format!(".{}", a.extension()))?;
         return Ok(Resultado { ruta, archivos: 1 });
     }
     let ancho = archivos.len().to_string().len();
     let juntos = archivos[0].parent().expect("está en salida").with_file_name("juntos");
     fs::create_dir(&juntos)?;
     for (i, p) in archivos.iter().enumerate() {
-        fs::rename(p, juntos.join(format!("{base} - {:0ancho$}.{}", i + 1, a.id)))?;
+        fs::rename(p, juntos.join(format!("{base} - {:0ancho$}.{}", i + 1, a.extension())))?;
     }
     let ruta = mover_sin_pisar(&juntos, carpeta, &format!("{base} ({})", a.id.to_uppercase()), "")?;
     Ok(Resultado { ruta, archivos: archivos.len() })
@@ -219,7 +251,9 @@ mod tests {
             matches!((de.id, a.id), ("txt", "docx") | ("docx", "pdf") | ("pdf", "png"))
         }
         fn convertir(&self, t: &Trabajo, _: &Contexto) -> Result<()> {
-            for i in 0..self.n {
+            // Varias páginas solo al final de la cadena, como un PDF.
+            let n = if self.n > 1 && t.de.id != "pdf" { 1 } else { self.n };
+            for i in 0..n {
                 fs::write(t.salida.join(format!("{i}")), "datos")?;
             }
             if self.falla { Err(Error::motor("falló", "")) } else { Ok(()) }
@@ -260,6 +294,32 @@ mod tests {
         assert_eq!(nombres(&r.ruta), ["mi nota.v2 - 1.png", "mi nota.v2 - 2.png"]);
         let otra = c.convertir(&o, por_id("png").unwrap(), d.path(), &ctx(false)).unwrap();
         assert_eq!(otra.ruta.file_name().unwrap(), "mi nota.v2 (PNG) (2)");
+    }
+
+    #[test]
+    fn varias_paginas_intermedias_llegan_todas() {
+        /// svg con dos páginas; cada una da un png con su propio contenido.
+        struct Paginas;
+        impl Motor for Paginas {
+            fn convierte(&self, de: &Formato, a: &Formato) -> bool {
+                matches!((de.id, a.id), ("dxf", "svg") | ("svg", "png"))
+            }
+            fn convertir(&self, t: &Trabajo, _: &Contexto) -> Result<()> {
+                if t.a.id == "svg" {
+                    fs::write(t.salida.join("1.svg"), "una")?;
+                    fs::write(t.salida.join("2.svg"), "dos")?;
+                } else {
+                    fs::copy(t.origen, t.archivo_salida())?;
+                }
+                Ok(())
+            }
+        }
+        let d = tempfile::tempdir().unwrap();
+        let o = d.path().join("plano.dxf");
+        fs::write(&o, "0\nSECTION").unwrap();
+        let r = Conversor::con_motores(vec![Box::new(Paginas)]).convertir(&o, por_id("png").unwrap(), d.path(), &ctx(false)).unwrap();
+        assert_eq!(nombres(&r.ruta), ["plano - 1.png", "plano - 2.png"]);
+        assert_eq!(fs::read_to_string(r.ruta.join("plano - 2.png")).unwrap(), "dos");
     }
 
     #[test]

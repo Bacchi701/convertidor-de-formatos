@@ -82,6 +82,8 @@ impl Grupo<'_> {
 pub fn sustantivo(f: Familia, n: usize) -> &'static str {
     let (uno, varios) = match f {
         Familia::Imagen => ("imagen", "imágenes"),
+        Familia::Vectorial => ("dibujo", "dibujos"),
+        Familia::Bordado => ("bordado", "bordados"),
         Familia::Audio => ("audio", "audios"),
         Familia::Video => ("video", "videos"),
         Familia::Documento => ("documento", "documentos"),
@@ -95,6 +97,8 @@ pub fn sustantivo(f: Familia, n: usize) -> &'static str {
 pub fn nombre_familia(f: Familia) -> &'static str {
     match f {
         Familia::Imagen => "Imágenes",
+        Familia::Vectorial => "Dibujos vectoriales",
+        Familia::Bordado => "Bordados",
         Familia::Audio => "Audio",
         Familia::Video => "Video",
         Familia::Documento => "Documentos",
@@ -108,6 +112,8 @@ pub fn nombre_familia(f: Familia) -> &'static str {
 fn comunes(f: Familia) -> &'static [&'static str] {
     match f {
         Familia::Imagen => &["png", "jpg", "pdf", "webp"],
+        Familia::Vectorial => &["pdf", "png", "svg", "dtf"],
+        Familia::Bordado => &["pes", "dst", "jef", "exp", "png"],
         Familia::Audio => &["mp3", "wav", "flac"],
         Familia::Video => &["mp4", "mp3", "gif"],
         Familia::Documento => &["pdf", "docx", "txt"],

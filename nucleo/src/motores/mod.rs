@@ -1,16 +1,20 @@
 //! Un archivo por motor. El orden importa: gana el primero que sepa hacer la conversión.
 use crate::Motor;
 
+mod bordado;
 mod comprimidos;
 mod imagen;
 mod multimedia;
 mod oficina;
 mod pdf;
 mod texto;
+mod vectorial;
 
 pub fn todos() -> Vec<Box<dyn Motor>> {
     vec![
         Box::new(pdf::Pdf),
+        Box::new(bordado::Bordado),
+        Box::new(vectorial::Vectorial),
         Box::new(imagen::Imagen),
         Box::new(multimedia::Multimedia),
         Box::new(texto::Texto),

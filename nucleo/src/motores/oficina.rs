@@ -168,7 +168,7 @@ fn como_url(p: &Path) -> String {
 }
 
 /// Ejecuta LibreOffice y devuelve los archivos creados en `auxiliar/<carpeta>`.
-fn soffice(
+pub(super) fn soffice(
     ctx: &Contexto,
     t: &Trabajo,
     infiltro: &str,

@@ -11,6 +11,8 @@ pub enum Error {
     NoReconocido,
     #[error("Este archivo tiene contraseña. Quítala antes de convertirlo.")]
     ConContrasena,
+    #[error("{0}")]
+    FormatoCerrado(&'static str),
     #[error("El archivo está vacío.")]
     Vacio,
     #[error("No se puede convertir de {0} a {1}.")]

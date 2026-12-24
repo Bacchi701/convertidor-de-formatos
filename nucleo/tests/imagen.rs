@@ -297,3 +297,86 @@ fn animacion_con_transparencia_no_deja_estela() {
         assert_eq!(magick(&[&s(&segundo), "-format", "%[fx:p{2,2}.a] %[fx:p{22,12}.a]", "info:"]), "0 1", "{a}");
     }
 }
+
+/// Líneas diagonales suavizadas y transparencias: RSVG las calcula con decimales.
+const SVG_SUAVE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40mm\" height=\"30mm\" viewBox=\"0 0 40 30\">\
+    <path d=\"M1 1L39 28M3 29L20 2\" stroke=\"#c33\" stroke-width=\"0.7\" fill=\"none\" stroke-opacity=\"0.8\"/>\
+    <circle cx=\"20\" cy=\"15\" r=\"9\" fill=\"#27a\" fill-opacity=\"0.4\"/></svg>";
+
+#[test]
+fn svg_con_bordes_suaves_pasa_la_comprobacion_exacta() {
+    let d = tempfile::tempdir().unwrap();
+    let origen = d.path().join("suave.svg");
+    fs::write(&origen, SVG_SUAVE).unwrap();
+    for a in ["png", "webp", "tiff", "dtf"] {
+        convertir(&origen, a, &d.path().join(a));
+    }
+}
+
+/// «densidad en x, densidad en y, unidad»
+fn densidad(p: &Path) -> (f64, String) {
+    let t = magick(&["identify", "-format", "%x %y %U", &s(p)]);
+    let v: Vec<&str> = t.split_whitespace().collect();
+    assert_eq!(v[0], v[1], "{t}");
+    (v[0].parse().unwrap(), v[2].to_string())
+}
+
+fn ppp(p: &Path) -> f64 {
+    let (d, unidad) = densidad(p);
+    if unidad == "PixelsPerCentimeter" { d * 2.54 } else { d }
+}
+
+fn es_de_300_ppp(p: &Path) {
+    let ppp = ppp(p);
+    assert!((ppp - 300.0).abs() < 0.1, "{ppp}");
+    let bytes = fs::read(p).unwrap();
+    assert!(bytes.windows(4).any(|w| w == b"pHYs") && bytes.windows(4).any(|w| w == b"iCCP" || w == b"sRGB"));
+    assert_eq!(magick(&["identify", "-format", "%[colorspace] %z", &s(p)]), "sRGB 8");
+}
+
+#[test]
+fn dtf_conserva_pixeles_y_transparencia_a_300_ppp() {
+    let d = tempfile::tempdir().unwrap();
+    let origen = png_con_alfa(d.path(), "8");
+    let r = convertir(&origen, "dtf", &d.path().join("dtf"));
+    assert_eq!(r.ruta.file_name().unwrap(), "alfa8.png");
+    assert_eq!(medidas(&r.ruta), "40x30;");
+    assert_eq!(diferencia(&s(&origen), &s(&r.ruta)), 0.0);
+    es_de_300_ppp(&r.ruta);
+
+    // Un JPG en CMYK sale en RGB sin perder el color.
+    let cmyk = crear(d.path(), "k.jpg", &["-size", "20x20", "xc:red", "-colorspace", "CMYK"]);
+    let r = convertir(&cmyk, "dtf", &d.path().join("cmyk")).ruta;
+    es_de_300_ppp(&r);
+    let rojo = magick(&[&s(&r), "-format", "%[fx:p{5,5}.r>0.8] %[fx:p{5,5}.g<0.3] %[fx:p{5,5}.b<0.3]", "info:"]);
+    assert_eq!(rojo, "1 1 1");
+
+    // Los grises también salen en RGB.
+    let gris = crear(d.path(), "g.png", &["-size", "20x20", "gradient:", "-colorspace", "Gray"]);
+    let r = convertir(&gris, "dtf", &d.path().join("gris")).ruta;
+    es_de_300_ppp(&r);
+
+    // Cada cuadro, un archivo.
+    let tiff = crear(d.path(), "p.tiff", &["-size", "30x20", "xc:red", "-size", "20x40", "xc:blue"]);
+    let r = convertir(&tiff, "dtf", &d.path().join("tiff"));
+    assert_eq!(r.archivos, 2);
+    assert!(r.ruta.join("p - 2.png").is_file());
+}
+
+#[test]
+fn dtf_desde_svg_a_su_medida_real() {
+    let d = tempfile::tempdir().unwrap();
+    // Grande: manda la medida real, 300 mm a 300 ppp son 3543 píxeles.
+    // Pequeño: al menos 3000 píxeles en el lado largo, con más resolución y no más tamaño.
+    for (mm, px) in [(300, 3543.0), (40, 3000.0)] {
+        let origen = d.path().join(format!("d{mm}.svg"));
+        fs::write(&origen, SVG_SUAVE.replace("width=\"40mm\" height=\"30mm\"", &format!("width=\"{mm}mm\" height=\"{}mm\"", mm * 3 / 4))).unwrap();
+        let r = convertir(&origen, "dtf", &d.path().join(format!("de{mm}"))).ruta;
+        let dims = medidas(&r);
+        let w: f64 = dims.split('x').next().unwrap().parse().unwrap();
+        assert!((w - px).abs() < 40.0, "{mm} mm: {dims}");
+        let impreso = w / ppp(&r) * 25.4;
+        assert!((impreso - f64::from(mm)).abs() < 0.3, "{mm} mm se imprimirían como {impreso}");
+        assert_eq!(magick(&[&s(&r), "-format", "%[fx:p{5,100}.a]", "info:"]), "0");
+    }
+}

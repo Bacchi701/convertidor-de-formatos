@@ -56,7 +56,7 @@ impl Trabajo<'_> {
 
     /// `salida/resultado.<ext>`, para motores que producen un solo archivo.
     pub fn archivo_salida(&self) -> PathBuf {
-        self.salida.join(format!("resultado.{}", self.a.id))
+        self.salida.join(format!("resultado.{}", self.a.extension()))
     }
 }
 

@@ -149,3 +149,39 @@ fn errores_claros_y_sin_dejar_rastro() {
     ));
     assert!(fs::read_dir(&salida).map_or(true, |mut x| x.next().is_none()));
 }
+
+#[test]
+fn pdf_e_illustrator_a_dtf_con_fondo_transparente_y_su_tamano() {
+    let d = tempfile::tempdir().unwrap();
+    // A mano: 2 × 1 pulgadas, un cuadro rojo y otro blanco sobre fondo sin pintar.
+    let dibujo = "1 0 0 rg 14.4 14.4 43.2 43.2 re f 1 1 1 rg 86.4 14.4 43.2 43.2 re f";
+    let objetos = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 144 72] /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{dibujo}\nendstream", dibujo.len()),
+    ];
+    let mut texto = String::from("%PDF-1.4\n");
+    let mut tabla = String::from("xref\n0 5\n0000000000 65535 f \n");
+    for (i, o) in objetos.iter().enumerate() {
+        tabla += &format!("{:010} 00000 n \n", texto.len());
+        texto += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let inicio = texto.len();
+    texto += &format!("{tabla}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{inicio}\n%%EOF\n");
+    let pdf = d.path().join("logo.pdf");
+    std::fs::write(&pdf, texto).unwrap();
+    let ai = d.path().join("diseño.ai");
+    std::fs::copy(&pdf, &ai).unwrap();
+    for origen in [&pdf, &ai] {
+        let r = comun::convertir(origen, "dtf", d.path()).ruta;
+        assert_eq!(r.extension().unwrap(), "png");
+        let datos = comun::motor("imagemagick/magick.exe", &[
+            r.to_str().unwrap(), "-format",
+            "%w %h %[fx:round(resolution.x*2.54)] %[fx:p{2,2}.a] %[fx:p{w*0.25,h/2}.a] %[fx:p{w*0.25,h/2}.r] %[fx:p{w*0.25,h/2}.g] %[fx:p{w*0.75,h/2}.a]", "info:",
+        ]);
+        let n: Vec<f64> = datos.split_whitespace().map(|x| x.parse().unwrap()).collect();
+        assert!((n[0] - 600.0).abs() <= 2.0 && (n[1] - 300.0).abs() <= 2.0, "{datos}");
+        assert_eq!(&n[3..], [0.0, 1.0, 1.0, 0.0, 1.0], "{datos}");
+    }
+}

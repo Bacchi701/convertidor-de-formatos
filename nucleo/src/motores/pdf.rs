@@ -15,12 +15,14 @@ const CON_CLAVE: &str = "Este PDF tiene contraseña. Quítala antes de convertir
 const ESCANEADO: &str = "Este PDF es una imagen escaneada y no contiene texto que copiar.";
 const PPP: f32 = 300.0;
 const LADO_MAXIMO: f32 = 10_000.0;
+/// Una plancha de DTF de 55 × 150 cm a 300 ppp tiene unos 115 millones de píxeles.
+const PIXELES_MAXIMOS_DTF: f32 = 250e6;
 
 pub struct Pdf;
 
 impl Motor for Pdf {
     fn convierte(&self, de: &Formato, a: &Formato) -> bool {
-        de.id == "pdf" && matches!(a.id, "png" | "jpg" | "webp" | "tiff" | "bmp" | "txt")
+        de.id == "pdf" && matches!(a.id, "png" | "jpg" | "webp" | "tiff" | "bmp" | "dtf" | "txt")
     }
 
     fn convertir(&self, t: &Trabajo, ctx: &Contexto) -> Result<()> {
@@ -92,26 +94,42 @@ fn a_imagenes(documento: &PdfDocument, t: &Trabajo, ctx: &Contexto) -> Result<()
         ctx.comprobar_cancelacion()?;
         let pagina = documento.pages().get(i).map_err(danado)?;
         let (w, h) = (pagina.width().value, pagina.height().value);
-        let escala = (PPP / 72.0).min(LADO_MAXIMO / w.max(h));
+        // En DTF el tamaño impreso es sagrado: antes que encoger el diseño, se rechaza.
+        let dtf = a == "dtf";
+        let escala = if dtf { PPP / 72.0 } else { (PPP / 72.0).min(LADO_MAXIMO / w.max(h)) };
+        if dtf && w * h * escala * escala > PIXELES_MAXIMOS_DTF {
+            return Err(Error::motor("La página es demasiado grande para prepararla a 300 ppp. Divídela en partes.", format!("{w} x {h} puntos")));
+        }
         let (ancho, alto) = (((w * escala).round() as i32).max(1), ((h * escala).round() as i32).max(1));
         let ajustes = PdfRenderConfig::new()
             .set_fixed_size(ancho, alto)
-            .set_clear_color(PdfColor::WHITE)
+            // Un fondo blanco se imprimiría como un rectángulo de tinta sobre la tela.
+            .set_clear_color(if dtf { PdfColor::new(255, 255, 255, 0) } else { PdfColor::WHITE })
             .render_form_data(true)
             .render_annotations(true);
         let mapa = pagina.render_with_config(&ajustes).map_err(danado)?;
-        // PPM: píxeles tal cual, sin codificar, para que magick haga el formato final.
-        let mut ppm = format!("P6\n{} {}\n255\n", mapa.width(), mapa.height()).into_bytes();
-        for p in mapa.as_rgba_bytes().as_chunks::<4>().0 {
-            ppm.extend_from_slice(&p[..3]);
-        }
-        fs::write(t.auxiliar.join("pagina.ppm"), ppm)?;
+        // PPM o PAM: píxeles tal cual, sin codificar, para que magick haga el formato final.
+        let (ancho, alto) = (mapa.width(), mapa.height());
+        let pixeles = mapa.as_rgba_bytes();
+        let (cruda, datos) = if dtf {
+            let mut pam = format!("P7\nWIDTH {ancho}\nHEIGHT {alto}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
+            pam.extend_from_slice(&pixeles);
+            ("pam:pagina.pam", pam)
+        } else {
+            let mut ppm = format!("P6\n{ancho} {alto}\n255\n").into_bytes();
+            for p in pixeles.as_chunks::<4>().0 {
+                ppm.extend_from_slice(&p[..3]);
+            }
+            ("ppm:pagina.ppm", ppm)
+        };
+        fs::write(t.auxiliar.join(&cruda[4..]), datos)?;
 
         let nombre = format!("pagina.{a}");
         let densidad = format!("{:.2}", escala * 72.0);
-        let entrada = ["ppm:pagina.ppm", "-units", "PixelsPerInch", "-density", &densidad];
+        let entrada = [cruda, "-units", "PixelsPerInch", "-density", &densidad];
         imagen::codificar(ctx, t.auxiliar, &entrada, a, &nombre)?;
-        imagen::comprobar(ctx, t.auxiliar, "ppm:pagina.ppm", &format!("{a}:{nombre}"), a != "jpg")?;
+        let prefijo = if dtf { "png" } else { a };
+        imagen::comprobar(ctx, t.auxiliar, cruda, &format!("{prefijo}:{nombre}"), a != "jpg")?;
         fs::rename(t.auxiliar.join(&nombre), nombre_pagina(t.salida, i + 1, total, a))?;
         (ctx.progreso)(Some((i + 1) as f32 / total as f32));
     }

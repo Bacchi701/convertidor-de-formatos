@@ -1,5 +1,5 @@
 //! Reconoce el formato por el contenido; la extensión solo decide cuando el contenido no basta.
-use crate::{Error, Result, formato::{Familia, Formato, por_id, por_nombre}};
+use crate::{Error, Result, formato::{Familia, Formato, formato_cerrado, por_id, por_nombre}};
 use std::{fs::File, io::{Read, Seek, SeekFrom}, path::Path};
 
 const CABEZA: u64 = 64 * 1024;
@@ -20,7 +20,13 @@ pub fn detectar(ruta: &Path) -> Result<&'static Formato> {
         return Err(Error::ConContrasena);
     }
     let nombre = ruta.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    reconocer(&cabeza, &cola, por_nombre(&nombre)).ok_or(Error::NoReconocido)
+    if cabeza.starts_with(b"%!PS") || cabeza.starts_with(&[0xc5, 0xd0, 0xd3, 0xc6]) {
+        return Err(Error::FormatoCerrado(
+            "Este archivo es PostScript (EPS o Illustrator antiguo) y solo puedo crearlo, no abrirlo. Guárdalo como PDF o SVG en el programa de origen.",
+        ));
+    }
+    reconocer(&cabeza, &cola, por_nombre(&nombre))
+        .ok_or_else(|| formato_cerrado(&nombre).map_or(Error::NoReconocido, Error::FormatoCerrado))
 }
 
 /// Un DOCX, XLSX o PPTX con contraseña va dentro de un contenedor antiguo (OLE), en una entrada
@@ -47,6 +53,12 @@ fn reconocer(c: &[u8], cola: &[u8], ext: Option<&'static Formato>) -> Option<&'s
     let ext_es = |ids: &[&str]| ext.filter(|x| ids.contains(&x.id));
     let es = |firma: &[u8]| c.starts_with(firma);
     let en = |pos: usize, firma: &[u8]| c.get(pos..).is_some_and(|r| r.starts_with(firma));
+
+    // Firmas de dos a cuatro bytes: un bordado EXP o JEF puede empezar igual por casualidad.
+    let firma_corta = es(&[0, 0, 1, 0]) || es(&[0xff, 0x0a]) || (c[0] == 0xff && c.get(1).is_some_and(|b| b & 0xe0 == 0xe0));
+    if firma_corta && ext.is_some_and(|x| x.familia == Familia::Bordado) {
+        return ext;
+    }
 
     let id = if es(b"\x89PNG\r\n\x1a\n") { "png" }
     else if es(b"\xff\xd8\xff") { "jpg" }
@@ -76,21 +88,34 @@ fn reconocer(c: &[u8], cola: &[u8], ext: Option<&'static Formato>) -> Option<&'s
     else if es(b"FLV\x01") { "flv" }
     else if es(&[0, 0, 1, 0xba]) || es(&[0, 0, 1, 0xb3]) { "mpg" }
     else if en(4, b"moov") || en(4, b"mdat") || en(4, b"wide") { "mov" }
-    else if contiene(&c[..c.len().min(1024)], b"%PDF-") { "pdf" }
+    else if contiene(&c[..c.len().min(1024)], b"%PDF-") { return ext_es(&["ai"]).or(por_id("pdf")) }
+    else if es(b"#PES") { "pes" }
+    else if es(b"#PEC") { "pec" }
+    else if es(b"LA:") && ext.is_none_or(|x| x.id != "txt") { "dst" }
+    else if es(b"%vsm%") { "vp3" }
+    else if es(&[0x5b, 0xaf, 0xc8, 0x00]) || es(&[0x5d, 0xfc, 0xc8, 0x00]) { "hus" }
+    else if es(&[0xd7, 0xcd, 0xc6, 0x9a]) { "wmf" }
+    else if es(&[1, 0, 0, 0]) && en(40, b" EMF") { "emf" }
+    else if es(&[0xff, b'W', b'P', b'C']) { return ext_es(&["wpg"]) }
+    else if es(b"RIFF") && (en(8, b"CDR") || en(8, b"cdr")) { "cdr" }
+    else if es(b"RIFF") && en(8, b"CMX") { "cmx" }
     else if es(b"{\\rtf") { "rtf" }
-    else if es(b"PK\x03\x04") || es(b"PK\x05\x06") { return zip(c, cola) }
+    else if es(b"PK\x03\x04") || es(b"PK\x05\x06") {
+        // CorelDRAW moderno también es un ZIP por fuera.
+        return zip(c, cola).filter(|x| x.id != "zip" || ext_es(&["cdr"]).is_none()).or(por_id("cdr"))
+    }
     else if es(b"7z\xbc\xaf\x27\x1c") { "7z" }
     else if es(b"Rar!\x1a\x07") { "rar" }
     else if es(&[0x1f, 0x8b]) { return ext_es(&["tar.gz", "svg"]) }
     else if es(b"\xfd7zXZ\0") { return ext_es(&["tar.xz"]) }
     else if en(257, b"ustar") { "tar" }
     // Word, Excel y PowerPoint antiguos comparten contenedor.
-    else if es(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) { return ext_es(&["doc", "xls", "ppt"]) }
+    else if es(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) { return ext_es(&["doc", "xls", "ppt", "vsd", "pub"]) }
     else if es(b"ID3") || (c.len() > 1 && c[0] == 0xff && c[1] & 0xe6 == 0xe2) { "mp3" }
     else if c.len() > 1 && c[0] == 0xff && c[1] & 0xf6 == 0xf0 { "m4a" }
     else if es_texto(c) { return texto(c, ext) }
-    // TGA no tiene firma al principio.
-    else { return ext_es(&["tga"]) };
+    // Ni TGA ni la mayoría de los bordados tienen firma: el motor dirá si el contenido no cuadra.
+    else { return ext.filter(|x| x.id == "tga" || x.familia == Familia::Bordado || ["cgm", "fh", "dxf"].contains(&x.id)) };
     por_id(id)
 }
 
@@ -112,10 +137,12 @@ fn zip(c: &[u8], cola: &[u8]) -> Option<&'static Formato> {
     else if contiene(inicio, b"opendocument.text") { "odt" }
     else if contiene(inicio, b"opendocument.spreadsheet") { "ods" }
     else if contiene(inicio, b"opendocument.presentation") { "odp" }
+    else if contiene(inicio, b"opendocument.graphics") { "odg" }
     else if contiene(cola, b"[Content_Types].xml") || contiene(c, b"[Content_Types].xml") {
         if contiene(cola, b"word/document") { "docx" }
         else if contiene(cola, b"xl/workbook") { "xlsx" }
         else if contiene(cola, b"ppt/presentation") { "pptx" }
+        else if contiene(cola, b"visio/document") { "vsdx" }
         else { "zip" }
     } else { "zip" };
     por_id(id)
@@ -134,7 +161,7 @@ fn texto(c: &[u8], ext: Option<&'static Formato>) -> Option<&'static Formato> {
     }
     // Un texto cuya extensión dice ser otra cosa (una "foto" con texto dentro) está dañado o mal nombrado.
     match ext {
-        Some(x) if ["txt", "html", "md", "tex", "csv"].contains(&x.id) => Some(x),
+        Some(x) if ["txt", "html", "md", "tex", "csv", "dxf", "cgm", "qcc", "iqp"].contains(&x.id) => Some(x),
         Some(x) if x.familia != Familia::Documento => None,
         _ if inicio.contains("<!doctype html") || inicio.contains("<html") => por_id("html"),
         None => por_id("txt"),
@@ -184,6 +211,20 @@ mod tests {
         assert_eq!(id(b"II*\0 algo", "x.tif"), Some("tiff"));
         assert_eq!(id(b"\0\0\0\x18ftypheic\0\0\0\0", "x.jpg"), Some("heic"));
         assert_eq!(id(b"\0\0\0\x18ftypisom\0\0\0\0", "x"), Some("mp4"));
+    }
+
+    #[test]
+    fn bordados_y_dibujos() {
+        assert_eq!(id(b"#PES0060\0\0", "x.dst"), Some("pes"));
+        assert_eq!(id(b"LA:flor \r\0\x03\xf3", "x"), Some("dst"));
+        assert_eq!(id(b"\x74\0\0\0\x14", "flor.jef"), Some("jef"));
+        assert_eq!(id(b"hola", "flor.jef"), None);
+        assert_eq!(id(&[0, 0, 1, 0, 0x80, 4], "flor.exp"), Some("exp"));
+        assert_eq!(id(&[0xff, 0xfb, 0x80, 4], "flor.exp"), Some("exp"));
+        assert_eq!(id(&[0xff, 0xfb, 0x80, 4], "tema.mp3"), Some("mp3"));
+        assert_eq!(id(b"%PDF-1.5", "logo.ai"), Some("ai"));
+        assert_eq!(id(b"PK\x03\x04 content/riffData.cdr", "logo.cdr"), Some("cdr"));
+        assert!(formato_cerrado("Flor.JEF+").is_some() && formato_cerrado("flor.jef").is_none());
     }
 
     #[test]
