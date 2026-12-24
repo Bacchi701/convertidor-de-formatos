@@ -11,4 +11,4 @@ pub use conversion::{Conversor, Resultado};
 pub use deteccion::detectar;
 pub use error::{Error, Result};
 pub use formato::{Familia, Formato, por_id};
-pub use motor::{Contexto, Motor, Trabajo};
+pub use motor::{Contexto, Motor, OpcionesBordado, Trabajo};

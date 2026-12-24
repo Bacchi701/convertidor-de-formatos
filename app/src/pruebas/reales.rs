@@ -79,3 +79,35 @@ fn cancelar_un_video_real_no_deja_restos() {
     assert_eq!(h.state().app.estado.cancelados(), 1);
     assert_eq!(fs::read_dir(c.ruta()).unwrap().count(), 1);
 }
+
+#[test]
+fn un_logo_se_previsualiza_y_se_convierte_en_bordado() {
+    let c = Carpeta::nueva();
+    let logo = c.ruta().join("logo.png");
+    motor("imagemagick/magick.exe", &[
+        "-size", "800x400", "xc:white", "-fill", "#d02030", "-draw", "circle 200,200 200,40",
+        "-fill", "#1040b0", "-draw", "rectangle 440,60 760,340", logo.to_str().unwrap(),
+    ]);
+    let mut h = pantalla_con([900.0, 700.0], Aplicacion::nueva(Conversor::default(), motores(), Arc::new(|| {})));
+    h.state_mut().app.agregar(vec![logo]);
+    esperar(&mut h, |h| !h.state().app.estado.revisando());
+    h.state_mut().app.estado.elegir("png", "pes");
+    h.run_steps(2);
+
+    pulsar(&mut h, "Ver cómo quedará, para la imagen PNG");
+    let limite = Instant::now() + Duration::from_secs(60);
+    while !h.state().app.estado.previa().is_some_and(|p| matches!(p.vista, Vista::Lista(_))) {
+        assert!(Instant::now() < limite && h.query_by_label_contains("No se pudo").is_none(), "no hubo vista previa");
+        h.step();
+        thread::sleep(Duration::from_millis(20));
+    }
+    h.run_steps(2);
+    // El dibujo mide 720 × 320 píxeles sin el fondo.
+    h.get_by_label_contains("10 × 4,");
+    pulsar(&mut h, "Cerrar");
+    pulsar(&mut h, "Convertir 1 archivo");
+    esperar_fin(&mut h, 60);
+    h.get_by_label("Listo: 1 archivo convertido.");
+    assert_eq!(detectar(&c.ruta().join("logo.pes")).unwrap().id, "pes");
+    assert_eq!(fs::read_dir(c.ruta()).unwrap().count(), 2);
+}

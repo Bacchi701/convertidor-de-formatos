@@ -108,7 +108,7 @@ mod tests {
     use std::{sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Instant};
 
     fn ctx(c: &Arc<AtomicBool>) -> Contexto {
-        Contexto { motores: "".into(), cancelar: c.clone(), progreso: Box::new(|_| {}) }
+        Contexto { bordado: Default::default(), motores: "".into(), cancelar: c.clone(), progreso: Box::new(|_| {}) }
     }
 
     #[test]

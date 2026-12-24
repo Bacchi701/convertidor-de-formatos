@@ -1,5 +1,5 @@
 //! La lista de archivos: antes de convertir y con los resultados.
-use super::{Accion, Local, Selector, piezas::*, zona_punteada};
+use super::{Accion, Local, Selector, bordado, piezas::*, zona_punteada};
 use crate::{
     estado::{Archivo, Estado, Grupo, Situacion, tamano_legible},
     iconos::{Icono, icono},
@@ -10,7 +10,8 @@ use eframe::egui::{self, FontId, RichText, Sense, Ui, Role, WidgetInfo, vec2};
 pub(super) fn preparar(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones: &mut Vec<Accion>) {
     agregar_mas(ui, estado, acciones);
     for g in estado.grupos() {
-        tarjeta(ui, |ui| grupo(ui, &g, local, acciones));
+        let desactualizada = estado.previa_desactualizada(&g);
+        ui.push_id(g.formato.id, |ui| tarjeta(ui, |ui| grupo(ui, &g, desactualizada, local, acciones)));
     }
     con_problema(ui, estado, acciones);
 }
@@ -31,7 +32,7 @@ fn agregar_mas(ui: &mut Ui, estado: &Estado, acciones: &mut Vec<Accion>) {
     ui.add_space(4.0);
 }
 
-fn grupo(ui: &mut Ui, g: &Grupo<'_>, local: &mut Local, acciones: &mut Vec<Accion>) {
+fn grupo(ui: &mut Ui, g: &Grupo<'_>, desactualizada: bool, local: &mut Local, acciones: &mut Vec<Accion>) {
     let p = paleta(ui);
     ui.add(egui::Label::new(RichText::new(g.titulo()).heading()).wrap());
     ui.horizontal_wrapped(|ui| {
@@ -48,10 +49,13 @@ fn grupo(ui: &mut Ui, g: &Grupo<'_>, local: &mut Local, acciones: &mut Vec<Accio
             let r = if g.elegida.is_none() { boton_principal(ui, texto, true) } else { boton(ui, texto) };
             r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &nombre));
             if r.clicked() {
-                local.selector = Some(Selector { origen: g.formato.id, busqueda: String::new(), enfocar: true });
+                local.selector = Some(Selector { origen: g.formato.id, busqueda: String::new(), enfocar: true, saltar_a: None });
             }
         }
     });
+    if let Some(ajuste) = &g.bordado {
+        bordado::opciones(ui, g, ajuste, desactualizada, acciones);
+    }
     for aviso in g.elegida.iter().flat_map(|o| &o.avisos) {
         linea_con_icono(ui, Icono::Ojo, p.ojo, aviso, true);
     }

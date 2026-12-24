@@ -41,6 +41,8 @@ impl Conversor {
             return Some(vec![(m, a)]);
         }
         let intermedios: &[&[&str]] = match de.familia {
+            Familia::Documento if de.id == "pdf" && a.familia == Familia::Bordado => &[&["png"]],
+            Familia::Vectorial if a.familia == Familia::Bordado => &[&["svg"], &["pdf", "png"]],
             Familia::Documento if a.familia == Familia::Imagen => &[&["pdf"], &["docx", "pdf"], &["png"]],
             Familia::Documento => &[&["docx"]],
             Familia::Vectorial | Familia::Bordado if matches!(a.familia, Familia::Imagen | Familia::Vectorial) || a.id == "pdf" => {
@@ -103,7 +105,11 @@ impl Conversor {
             v.push("Es una vista del diseño para mostrar o imprimir. No sirve para bordar.");
         }
         if a.familia == Familia::Bordado {
-            v.push("Las puntadas se conservan. Haz una prueba en tu máquina antes de bordar la prenda final.");
+            v.push(if de.familia == Familia::Bordado {
+                "Las puntadas se conservan. Haz una prueba en tu máquina antes de bordar la prenda final."
+            } else {
+                "Las puntadas se crean solas. Sale bien con logos y dibujos de colores planos, y mal con fotos, sombras o letras pequeñas. Prueba primero en un retazo."
+            });
             if ["dst", "exp", "u01"].contains(&a.id) {
                 v.push("Este formato no guarda los colores de los hilos. Anótalos antes.");
             } else if ["dst", "exp", "u01"].contains(&de.id) {
@@ -126,6 +132,15 @@ impl Conversor {
             v.push("No se pierde nada más, pero tampoco se recupera la calidad que el original ya perdió.");
         }
         v
+    }
+
+    /// Imagen de cómo quedaría bordado `origen`, dentro de `carpeta`.
+    pub fn vista_previa_bordado(&self, origen: &Path, a: &'static Formato, carpeta: &Path, ctx: &Contexto) -> Result<PathBuf> {
+        let png = por_id("png").expect("PNG está en la tabla");
+        let hecho = self.convertir(origen, a, carpeta, ctx)?;
+        // Un PDF de varias páginas da un bordado por página: se muestra el primero.
+        let bordado = if hecho.archivos > 1 { listar(&hecho.ruta)?.swap_remove(0) } else { hecho.ruta };
+        Ok(self.convertir(&bordado, png, carpeta, ctx)?.ruta)
     }
 
     /// Convierte `origen` y guarda el resultado en `carpeta`. Nunca toca el original ni pisa otros archivos.
@@ -261,7 +276,7 @@ mod tests {
     }
 
     fn ctx(cancelado: bool) -> Contexto {
-        Contexto { motores: "".into(), cancelar: Arc::new(AtomicBool::new(cancelado)), progreso: Box::new(|_| {}) }
+        Contexto { bordado: Default::default(), motores: "".into(), cancelar: Arc::new(AtomicBool::new(cancelado)), progreso: Box::new(|_| {}) }
     }
     fn preparar(n: usize, falla: bool) -> (Conversor, tempfile::TempDir, PathBuf) {
         let d = tempfile::tempdir().unwrap();

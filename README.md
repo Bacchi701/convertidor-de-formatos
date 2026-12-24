@@ -18,6 +18,7 @@ El repositorio no incluye `motores/` por su tamaño (unos 2 GB). Hacen falta Rus
 | `motores/pandoc/pandoc.exe` | Pandoc | 3.15 |
 | `motores/bordado/python.exe` | Python embebible x64, con `Lib` añadido como línea en `python314._pth` | 3.14.11 |
 | `motores/bordado/Lib/pystitch` | pystitch (rueda de PyPI extraída) | 1.0.1 |
+| `motores/inkstitch/bin/inkstitch.exe` | Ink/Stitch para Windows de 64 bits (zip) | 3.3.0 |
 | `motores/pdfium/bin/pdfium.dll` | PDFium (bblanchon/pdfium-binaries) | 162.0.8230.0 |
 
 Para crear el programa:

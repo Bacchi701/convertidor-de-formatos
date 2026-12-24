@@ -5,9 +5,10 @@ edition.workspace = true
 
 [dependencies]
 eframe = "0.38.1"
+# Solo para abrir la vista previa del bordado.
+image = { version = "0.25", default-features = false, features = ["png"] }
 nucleo = { path = "../nucleo" }
 rfd = "0.18"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["wgpu"] }
-image = { version = "0.25", default-features = false, features = ["png"] }

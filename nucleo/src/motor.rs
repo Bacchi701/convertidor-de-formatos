@@ -6,8 +6,32 @@ use std::{
     sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
+/// Decisiones que una imagen no trae y un bordado necesita.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpcionesBordado {
+    /// Ancho del diseño ya bordado. El alto sale de la proporción.
+    pub ancho_mm: f32,
+    /// Cuántos hilos distintos como máximo.
+    pub colores: u8,
+    /// Deja sin bordar el color liso que rodea al dibujo.
+    pub quitar_fondo: bool,
+}
+
+impl OpcionesBordado {
+    pub const ANCHO_MM: std::ops::RangeInclusive<f32> = 10.0..=400.0;
+    pub const COLORES: std::ops::RangeInclusive<u8> = 1..=12;
+}
+
+impl Default for OpcionesBordado {
+    fn default() -> Self {
+        // 10 cm cabe en el bastidor más común.
+        Self { ancho_mm: 100.0, colores: 6, quitar_fondo: true }
+    }
+}
+
 /// Lo que comparte toda una conversión.
 pub struct Contexto {
+    pub bordado: OpcionesBordado,
     /// Carpeta `motores/` con los programas externos.
     pub motores: PathBuf,
     pub cancelar: Arc<AtomicBool>,

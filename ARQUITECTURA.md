@@ -31,6 +31,7 @@ Sumar un formato es agregar una entrada a la tabla de formatos. Sumar un motor e
 | Texto y libros | Pandoc | Markdown, HTML, EPUB, DOCX, LaTeX |
 | PDF a imagen o texto | PDFium | PDF a PNG, JPG, TXT |
 | Bordado | pystitch sobre Python portátil | Abre 43 formatos (PES, DST, JEF, EXP, VP3, HUS, XXX…) y guarda en 10 |
+| Imagen a bordado | vtracer separa las formas por color e Ink/Stitch crea las puntadas | PNG, JPG, SVG, AI, PDF a PES, DST, JEF y los demás |
 | Dibujo vectorial | LibreOffice Draw y un lector propio de DXF | SVG, EPS, EMF, WMF, ODG; abre además AI, CDR, CMX, DXF, VSDX, PUB |
 | Estampado DTF | ImageMagick y PDFium | PNG transparente con su medida real, a 300 ppp o más |
 | Comprimidos | libarchive, incluida en Windows (`archiveint.dll`) | ZIP, 7Z, TAR, TAR.GZ, TAR.XZ, RAR (lectura) |
@@ -57,7 +58,9 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 - Se rechazan los comprimidos con enlaces de Linux, para no perderlos sin avisar.
 - Sin probar con archivos reales: fotos RAW (DNG, CR2, NEF, ARW), XCF, RAR creados con WinRAR y archivos de varios GB.
 - JEF+, JAN, EMB, ART, OFM y PXF son formatos cerrados sin motor libre. El programa explica cómo exportarlos.
-- De imagen a bordado no se ofrece: decidir puntadas, densidad y orden necesita un programa de digitalizar.
+- De imagen a bordado sale bien con logos y dibujos de colores planos. Las fotos, los degradados y las letras de menos de 8 mm salen mal. La ventana lo avisa y ofrece una vista previa.
+- Densidad del bordado automático: 1,3 a 2 puntadas por mm² de media, con puntos de hasta 7,75. Falta probarlo en tela.
+- Los otros 33 formatos de bordado solo se abren: no hay motor libre que los escriba.
 - LibreOffice pinta de blanco el fondo de los PDF que crea a partir de un dibujo. La ventana lo avisa.
 - EPS solo se puede crear, porque abrirlo exige Ghostscript.
 - DXF con sombreados (HATCH), sólidos 3D o formato binario se rechaza, para no entregar un plano incompleto.
@@ -69,6 +72,10 @@ Cuando no hay camino directo, un documento pasa por DOCX o PDF (por ejemplo, Mar
 
 - **Rust con egui.** Encaja con las reglas del proyecto para Rust y da una ventana ligera. Alternativas: Electron pesa mucho más; C# con el compilador incluido en Windows evita descargas, pero ese compilador se quedó en una versión antigua del lenguaje.
 - **Motores ya probados en vez de decodificadores propios.** Escribirlos sería la mayor fuente de archivos corruptos.
+- **Ink/Stitch en vez de crear las puntadas por cuenta propia.** Ya resuelve relleno, base, remates y recorridos. Se usa sin Inkscape. Necesita la marca de versión en el SVG: sin ella se queda esperando en un diálogo invisible.
+- **CSV entre Ink/Stitch y pystitch.** Su PES cambia los colores; el CSV conserva colores, saltos y cortes.
+- **El fondo se quita desde los bordes.** El mismo color encerrado en el dibujo sí se borda, para no perder los blancos de un logo.
+- **Ancho, colores y fondo los decide la persona.** Una imagen no dice cuánto medirá bordada. Viajan en `Contexto.bordado`.
 - **pystitch sin su codificador.** Varios de sus escritores estropean el diseño en silencio (SEW con saltos largos, DST con medidas cambiadas). `bordado.py` prepara las puntadas, y después se relee el archivo y se compara cada punto.
 - **Todo dibujo pasa por un SVG recortado.** LibreOffice exporta la página, no el dibujo, y podía cortarlo.
 - **DTF no es un formato.** Es un PNG preparado, por eso tiene identificador propio pero extensión `.png`.

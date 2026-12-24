@@ -47,12 +47,12 @@ impl Motor for Imagen {
     }
 }
 
-struct Magick<'a> {
-    ctx: &'a Contexto,
-    dir: &'a Path,
+pub(super) struct Magick<'a> {
+    pub(super) ctx: &'a Contexto,
+    pub(super) dir: &'a Path,
 }
 
-struct Cuadro {
+pub(super) struct Cuadro {
     ancho: u32,
     alto: u32,
     bits: u32,
@@ -79,7 +79,7 @@ impl Magick<'_> {
         Ok(s)
     }
 
-    fn escribir<S: AsRef<std::ffi::OsStr>>(&self, args: &[S], creado: &str) -> Result<()> {
+    pub(super) fn escribir<S: AsRef<std::ffi::OsStr>>(&self, args: &[S], creado: &str) -> Result<()> {
         let s = self.correr(args)?;
         let hay = fs::metadata(self.dir.join(creado)).is_ok_and(|m| m.len() > 0);
         if !hay || !matches!(s.codigo, Some(0 | 1)) || s.stderr.contains("@ error/") {
@@ -154,7 +154,7 @@ fn danado(stderr: &str) -> bool {
 }
 
 /// Crea `ref.miff` a partir del original y devuelve los datos del original.
-fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
+pub(super) fn preparar(m: &Magick, t: &Trabajo, entrada: &str) -> Result<Vec<Cuadro>> {
     let de = t.de.id;
     let a = t.a.id;
     let codificador = match de {

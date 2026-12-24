@@ -20,6 +20,8 @@ pub struct Aplicacion {
     pub local: Local,
     pub trabajador: Trabajador,
     limite_salida: Option<Instant>,
+    /// Vistas previas pedidas que el trabajador aún no terminó, incluidas las canceladas.
+    previas_en_curso: usize,
 }
 
 impl Aplicacion {
@@ -29,6 +31,7 @@ impl Aplicacion {
             local: Local::default(),
             trabajador: Trabajador::nuevo(Arc::new(conversor), motores, repintar),
             limite_salida: None,
+            previas_en_curso: 0,
         }
     }
 
@@ -49,6 +52,11 @@ impl Aplicacion {
                     self.estado.fin_tanda();
                     self.local.confirmar_salida = self.local.saliendo;
                 }
+                Evento::PreviaProgreso(num, v) => self.estado.previa_progreso(num, v),
+                Evento::Previa(num, resultado) => {
+                    self.previas_en_curso = self.previas_en_curso.saturating_sub(1);
+                    self.estado.previa_terminada(num, resultado);
+                }
             }
         }
     }
@@ -60,13 +68,31 @@ impl Aplicacion {
         if ctx.input(|i| i.viewport().close_requested()) && self.estado.convirtiendo() && !vencido {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.local.confirmar_salida = true;
+        } else if ctx.input(|i| i.viewport().close_requested()) && self.previas_en_curso > 0 && !vencido {
+            // Se espera a que el motor pare para no dejar temporales ni programas abiertos.
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.cerrar_previa();
+            self.trabajador.cancelar_previa();
+            self.limite_salida.get_or_insert_with(|| Instant::now() + PLAZO_SALIDA);
         }
         if self.limite_salida.is_some() {
-            if !self.estado.convirtiendo() || vencido {
+            let ocupado = self.estado.convirtiendo() || self.previas_en_curso > 0;
+            if !ocupado || vencido {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn ocupada(&self) -> bool {
+        self.estado.convirtiendo() || self.previas_en_curso > 0
+    }
+
+    fn cerrar_previa(&mut self) {
+        if self.estado.cerrar_previa() {
+            self.trabajador.cancelar_previa();
         }
     }
 
@@ -79,10 +105,11 @@ impl Aplicacion {
         });
         if !soltados.is_empty() {
             self.local.selector = None;
+            self.cerrar_previa();
             self.agregar(soltados);
         }
         let mut externas = Vec::new();
-        let sin_dialogos = self.local.selector.is_none() && !self.local.confirmar_salida;
+        let sin_dialogos = self.local.selector.is_none() && !self.local.confirmar_salida && !self.estado.previa_abierta();
         let abrir = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
         if ctx.input_mut(|i| i.consume_shortcut(&abrir)) && sin_dialogos && !self.estado.convirtiendo() {
             externas.push(Accion::ElegirArchivos);
@@ -91,6 +118,14 @@ impl Aplicacion {
             match accion {
                 Accion::Quitar(id) => self.estado.quitar(id),
                 Accion::Elegir(de, a) => self.estado.elegir(de, a),
+                Accion::Bordado(de, cambio) => self.estado.ajustar_bordado(de, cambio),
+                Accion::VerPrevia(de, indice) => {
+                    if let Some(pedido) = self.estado.pedir_previa(de, indice) {
+                        self.previas_en_curso += 1;
+                        self.trabajador.previsualizar(pedido);
+                    }
+                }
+                Accion::CerrarPrevia => self.cerrar_previa(),
                 Accion::CarpetaOriginal => self.estado.carpeta = None,
                 Accion::Convertir => {
                     let tareas = self.estado.iniciar();
@@ -115,6 +150,7 @@ impl Aplicacion {
                     self.limite_salida = Some(Instant::now() + PLAZO_SALIDA);
                     self.estado.pedir_cancelacion();
                     self.trabajador.cancelar();
+                    self.trabajador.cancelar_previa();
                     ctx.request_repaint();
                 }
                 externa => externas.push(externa),

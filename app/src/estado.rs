@@ -1,8 +1,10 @@
 //! Lo que la ventana sabe y puede hacer, sin nada de dibujo.
-use nucleo::{Familia, Formato, Resultado, formato::por_nombre};
+use crate::bordado::{Ajuste, Cambio, Imagen, Pedido, Previa, Vista, formato_de_vista};
+use nucleo::{Familia, Formato, OpcionesBordado, Resultado, formato::por_nombre};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub type Id = u64;
@@ -56,6 +58,8 @@ pub struct Grupo<'a> {
     pub archivos: Vec<&'a Archivo>,
     pub opciones: &'a [Opcion],
     pub elegida: Option<&'a Opcion>,
+    /// Solo cuando las puntadas hay que crearlas: el original no es un bordado y el destino sí.
+    pub bordado: Option<Ajuste>,
 }
 
 impl Grupo<'_> {
@@ -123,16 +127,53 @@ fn comunes(f: Familia) -> &'static [&'static str] {
     }
 }
 
+/// Minúsculas y sin tildes, para que "imagenes" encuentre "Imágenes".
+fn normalizar(texto: &str) -> String {
+    texto
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' | 'ü' => 'u',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
+}
+
+/// Palabras con las que alguien puede buscar toda una familia.
+fn palabras_de_familia(f: Familia) -> &'static str {
+    match f {
+        Familia::Imagen => "imagen imagenes foto fotos",
+        Familia::Vectorial => "dibujo dibujos vectorial vectoriales",
+        Familia::Bordado => "bordado bordados bordar puntadas",
+        Familia::Audio => "audio musica sonido",
+        Familia::Video => "video videos pelicula",
+        Familia::Documento => "documento documentos",
+        Familia::Hoja => "hoja hojas de calculo",
+        Familia::Presentacion => "presentacion presentaciones diapositivas",
+        Familia::Comprimido => "comprimido comprimidos",
+    }
+}
+
 /// Las opciones repartidas en secciones con título. Con texto de búsqueda, solo las que coinciden.
 pub fn secciones<'a>(origen: &Formato, opciones: &'a [Opcion], busqueda: &str) -> Vec<(&'static str, Vec<&'a Opcion>)> {
-    let q = busqueda.trim().to_lowercase();
+    let q = normalizar(busqueda);
+    // Cada palabra por separado: "bordado brother" debe encontrar PES.
     let coincide = |o: &&Opcion| {
         let f = o.formato;
-        q.is_empty()
-            || f.nombre.to_lowercase().contains(&q)
-            || f.id.contains(&q)
-            || f.alias.iter().any(|a| a.contains(&q))
-            || f.descripcion.to_lowercase().contains(&q)
+        let donde = normalizar(&format!(
+            "{} {} {} {} {}",
+            f.nombre,
+            f.id,
+            f.alias.join(" "),
+            f.descripcion,
+            palabras_de_familia(f.familia)
+        ));
+        q.split_whitespace().all(|palabra| donde.contains(palabra))
     };
     let usados = comunes(origen.familia);
     let mut salida = Vec::new();
@@ -171,6 +212,7 @@ pub struct Tarea {
     pub a: &'static Formato,
     /// `None`: junto al original.
     pub carpeta: Option<PathBuf>,
+    pub bordado: OpcionesBordado,
 }
 
 #[derive(Debug, Default)]
@@ -179,6 +221,8 @@ pub struct Estado {
     archivos: Vec<Archivo>,
     opciones: HashMap<&'static str, Vec<Opcion>>,
     elegidas: HashMap<&'static str, &'static str>,
+    bordado: HashMap<&'static str, Ajuste>,
+    previa: Option<Previa>,
     pub carpeta: Option<PathBuf>,
     fase: Fase,
     /// Tandas de archivos que todavía se están revisando.
@@ -288,6 +332,9 @@ impl Estado {
     pub fn quitar(&mut self, id: Id) {
         if self.fase == Fase::Preparando {
             self.archivos.retain(|a| a.id != id);
+            if self.previa.as_ref().is_some_and(|p| p.archivo == id) {
+                self.previa = None;
+            }
         }
     }
 
@@ -312,7 +359,10 @@ impl Estado {
                 None if opciones.len() == 1 => opciones.first(),
                 None => None,
             };
-            grupos.push(Grupo { formato: f, archivos: vec![a], opciones, elegida });
+            let crea_puntadas = f.familia != Familia::Bordado
+                && elegida.is_some_and(|o| o.formato.familia == Familia::Bordado);
+            let bordado = crea_puntadas.then(|| self.bordado.get(f.id).cloned().unwrap_or_default());
+            grupos.push(Grupo { formato: f, archivos: vec![a], opciones, elegida, bordado });
         }
         grupos.sort_by_key(|g| g.formato.familia);
         grupos
@@ -345,10 +395,97 @@ impl Estado {
         if self.convertibles() == 0 {
             return Some("Ninguno de estos archivos se puede convertir".into());
         }
-        self.grupos()
+        let grupos = self.grupos();
+        if let Some(g) = grupos.iter().find(|g| g.elegida.is_none()) {
+            return Some(format!("Elige a qué formato convertir {}", g.con_articulo()));
+        }
+        grupos
             .iter()
-            .find(|g| g.elegida.is_none())
-            .map(|g| format!("Elige a qué formato convertir {}", g.con_articulo()))
+            .find(|g| g.bordado.as_ref().is_some_and(|b| !b.ancho_valido()))
+            .map(|g| format!("Revisa el ancho del bordado para {}", g.con_articulo()))
+    }
+
+    pub fn ajustar_bordado(&mut self, origen: &'static str, cambio: Cambio) {
+        if self.fase == Fase::Preparando {
+            self.bordado.entry(origen).or_default().aplicar(cambio);
+        }
+    }
+
+    pub fn previa(&self) -> Option<&Previa> {
+        self.previa.as_ref()
+    }
+
+    pub fn previa_abierta(&self) -> bool {
+        self.previa.as_ref().is_some_and(|p| p.abierta)
+    }
+
+    /// La última vista de este grupo ya no corresponde a lo que está elegido.
+    pub fn previa_desactualizada(&self, g: &Grupo<'_>) -> bool {
+        self.previa.as_ref().is_some_and(|p| {
+            p.origen == g.formato.id
+                && matches!(p.vista, Vista::Lista(_))
+                && (g.bordado.as_ref().is_some_and(|b| b.opciones != p.opciones) || g.elegida.is_some_and(|o| o.formato != p.a))
+        })
+    }
+
+    /// Abre la vista previa del archivo número `indice` del grupo. Devuelve lo que hay que
+    /// calcular, o `None` si no se puede o si la que ya está hecha sirve.
+    pub fn pedir_previa(&mut self, origen: &'static str, indice: usize) -> Option<Pedido> {
+        if self.fase != Fase::Preparando {
+            return None;
+        }
+        let (archivo, ruta, a, opciones) = {
+            let grupos = self.grupos();
+            let g = grupos.iter().find(|g| g.formato.id == origen)?;
+            let ajuste = g.bordado.as_ref().filter(|b| b.ancho_valido())?;
+            let x = g.archivos.get(indice)?;
+            (x.id, x.ruta.clone(), g.elegida?.formato, ajuste.opciones)
+        };
+        if let Some(p) = &mut self.previa
+            && (p.archivo, p.a, p.opciones) == (archivo, a, opciones)
+            && matches!(p.vista, Vista::Lista(_))
+        {
+            p.abierta = true;
+            return None;
+        }
+        self.siguiente += 1;
+        let num = self.siguiente;
+        self.previa = Some(Previa { num, origen, archivo, a, opciones, abierta: true, vista: Vista::Calculando(None) });
+        Some(Pedido { num, origen: ruta, a: formato_de_vista(a), opciones })
+    }
+
+    fn previa_en_calculo(&mut self, num: u64) -> Option<&mut Previa> {
+        self.previa.as_mut().filter(|p| p.num == num && matches!(p.vista, Vista::Calculando(_)))
+    }
+
+    pub fn previa_progreso(&mut self, num: u64, avance: Option<f32>) {
+        if let Some(p) = self.previa_en_calculo(num) {
+            p.vista = Vista::Calculando(avance.map(|v| v.clamp(0.0, 1.0)));
+        }
+    }
+
+    pub fn previa_terminada(&mut self, num: u64, resultado: Result<Imagen, String>) {
+        if let Some(p) = self.previa_en_calculo(num) {
+            p.vista = match resultado {
+                Ok(imagen) => Vista::Lista(Arc::new(imagen)),
+                Err(mensaje) => Vista::Fallo(mensaje),
+            };
+        }
+    }
+
+    /// Cierra el diálogo. Devuelve `true` si había un cálculo que ahora hay que detener.
+    pub fn cerrar_previa(&mut self) -> bool {
+        match &mut self.previa {
+            Some(Previa { vista: Vista::Calculando(_), .. }) => {
+                self.previa = None;
+                true
+            }
+            Some(p) => {
+                p.abierta = false;
+                false
+            }
+            None => false,
+        }
     }
 
     /// Las tareas a ejecutar; vacío si todavía falta algo.
@@ -377,7 +514,8 @@ impl Estado {
         for a in self.archivos.iter_mut().filter(|a| ids.contains(&a.id)) {
             let Some(destino) = a.destino else { continue };
             a.situacion = Situacion::EnEspera;
-            tareas.push(Tarea { id: a.id, origen: a.ruta.clone(), a: destino, carpeta: self.carpeta.clone() });
+            let bordado = a.formato.and_then(|f| self.bordado.get(f.id)).map(|b| b.opciones).unwrap_or_default();
+            tareas.push(Tarea { id: a.id, origen: a.ruta.clone(), a: destino, carpeta: self.carpeta.clone(), bordado });
         }
         if !tareas.is_empty() {
             self.tanda = ids;
@@ -643,6 +781,32 @@ mod tests {
         assert_eq!(s[0].1.iter().map(|o| o.formato.id).collect::<Vec<_>>(), ["jpg", "pdf"]);
         assert_eq!(s[1].0, "Imágenes");
         assert_eq!(secciones(png, &o, "word").iter().flat_map(|s| &s.1).count(), 1);
+    }
+
+    #[test]
+    fn busca_sin_tildes_y_por_marca_o_uso() {
+        let o = opciones(&["jpg", "tiff", "eps", "docx", "pes", "jef", "dst"]);
+        let png = por_id("png").unwrap();
+        let ids = |q: &str| {
+            let mut v: Vec<_> = secciones(png, &o, q).iter().flat_map(|s| &s.1).map(|o| o.formato.id).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(ids("BROTHER"), ["pes"]);
+        assert_eq!(ids("janome"), ["jef"]);
+        assert_eq!(ids("bordado"), ["dst", "jef", "pes"]);
+        assert_eq!(ids("bordádo janome"), ["jef"]);
+        assert_eq!(ids("imprenta"), ["eps", "tiff"]);
+        assert_eq!(ids("word"), ["docx"]);
+        assert_eq!(ids("maquina"), ["dst", "jef", "pes"]);
+        assert_eq!(ids("imagenes"), ["jpg", "tiff"]);
+    }
+
+    #[test]
+    fn el_bordado_va_despues_de_las_imagenes() {
+        let o = opciones(&["docx", "pes", "tiff", "svg"]);
+        let titulos: Vec<_> = secciones(por_id("png").unwrap(), &o, "").iter().map(|s| s.0).collect();
+        assert_eq!(titulos, ["Imágenes", "Dibujos vectoriales", "Bordados", "Documentos"]);
     }
 
     #[test]

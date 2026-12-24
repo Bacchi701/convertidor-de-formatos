@@ -10,7 +10,7 @@ pub fn motores() -> PathBuf {
 }
 
 pub fn ctx() -> Contexto {
-    Contexto { motores: motores(), cancelar: Arc::new(AtomicBool::new(false)), progreso: Box::new(|_| {}) }
+    Contexto { bordado: Default::default(), motores: motores(), cancelar: Arc::new(AtomicBool::new(false)), progreso: Box::new(|_| {}) }
 }
 
 /// Convierte con los motores reales o falla mostrando el detalle técnico.

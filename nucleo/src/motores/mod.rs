@@ -3,6 +3,7 @@ use crate::Motor;
 
 mod bordado;
 mod comprimidos;
+mod digitalizar;
 mod imagen;
 mod multimedia;
 mod oficina;
@@ -14,6 +15,7 @@ pub fn todos() -> Vec<Box<dyn Motor>> {
     vec![
         Box::new(pdf::Pdf),
         Box::new(bordado::Bordado),
+        Box::new(digitalizar::Digitalizar),
         Box::new(vectorial::Vectorial),
         Box::new(imagen::Imagen),
         Box::new(multimedia::Multimedia),

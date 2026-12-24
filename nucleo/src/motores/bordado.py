@@ -32,6 +32,8 @@ LECTORES = {
     "dat": "Dat", "tap": "Tap", "100": "A100", "10o": "A10o", "bro": "Bro", "e00": "Exy", "f00": "Fxy",
     "gt": "Gt", "inb": "Inb", "mit": "Mit", "new": "New", "stc": "Stc", "stx": "Stx", "zhs": "Zhs",
     "iqp": "Iqp",
+    # Lo que entrega Ink/Stitch al digitalizar: no es un formato que la persona pueda elegir.
+    "csv": "Csv",
 }
 # Mayor avance por eje, en décimas de milímetro, que cada formato guarda sin estropearlo:
 # (puntada, salto). XXX interpreta 124 como salto y DST no pasa de 121.
@@ -175,7 +177,7 @@ HASTA_EL_FINAL = ("exp", "bro", "dat", "dsb", "dsz", "z00", "e00", "f00", "gt", 
 
 
 # Formatos que se reconocen por su contenido, o cuyas líneas son largas por naturaleza.
-CON_FIRMA = ("pes", "pec", "dst", "vp3", "hus", "phb", "phc", "shv", "iqp", "qcc", "max")
+CON_FIRMA = ("pes", "pec", "dst", "vp3", "hus", "phb", "phc", "shv", "iqp", "qcc", "max", "csv")
 
 
 # ---------------------------------------------------------------- lectura
@@ -225,7 +227,7 @@ def leer(formato, ruta, estricto):
     patron = EmbPattern()
     # El lector DAT llama a un método que no existe; sin esto fallaría con cualquier cambio de aguja.
     patron.needle_out = patron.needle_change
-    if formato == "qcc":
+    if formato in ("qcc", "csv"):
         flujo = io.StringIO(datos.decode("utf-8", "ignore"))
     else:
         flujo = io.BytesIO(datos)

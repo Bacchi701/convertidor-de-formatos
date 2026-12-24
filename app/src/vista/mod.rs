@@ -1,9 +1,11 @@
 //! La pantalla. Lee el estado y devuelve lo que la persona pidió; no cambia nada por su cuenta.
+mod bordado;
 mod dialogos;
 mod lista;
 pub mod piezas;
 
 use crate::{
+    bordado::Cambio,
     estado::{Estado, Fase, Id},
     iconos::{Icono, icono, pintar},
     tema::{self, fuerte, paleta},
@@ -21,6 +23,10 @@ pub enum Accion {
     CarpetaOriginal,
     Quitar(Id),
     Elegir(&'static str, &'static str),
+    Bordado(&'static str, Cambio),
+    /// Grupo y posición del archivo dentro de él.
+    VerPrevia(&'static str, usize),
+    CerrarPrevia,
     Convertir,
     Cancelar,
     Reintentar,
@@ -35,6 +41,8 @@ pub struct Selector {
     pub origen: &'static str,
     pub busqueda: String,
     pub enfocar: bool,
+    /// Familia a la que hay que saltar.
+    pub saltar_a: Option<&'static str>,
 }
 
 /// Lo que solo le importa a la pantalla.
@@ -43,6 +51,8 @@ pub struct Local {
     pub selector: Option<Selector>,
     pub confirmar_salida: bool,
     pub saliendo: bool,
+    /// La imagen de la vista previa ya cargada en la tarjeta gráfica.
+    pub textura: Option<(u64, egui::TextureHandle)>,
 }
 
 const ANCHO_MAXIMO: f32 = 860.0;
@@ -97,6 +107,7 @@ pub fn mostrar(ui: &mut Ui, estado: &Estado, local: &mut Local, arrastrando: boo
     });
 
     dialogos::selector(ui, estado, local, &mut acciones);
+    bordado::previa(ui, estado, local, &mut acciones);
     dialogos::salida(ui, local, &mut acciones);
     if arrastrando {
         velo(ui, estado.convirtiendo());
@@ -179,7 +190,7 @@ fn zona_vacia(ui: &mut Ui, estado: &Estado, acciones: &mut Vec<Accion>) {
             acciones.push(Accion::ElegirArchivos);
         }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Fotos, música, videos, documentos, hojas de cálculo y comprimidos.").small().color(p.texto_suave));
+        ui.label(egui::RichText::new("Fotos, música, videos, documentos, hojas de cálculo, comprimidos, bordados y diseños.").small().color(p.texto_suave));
         ui.label(egui::RichText::new("Atajo de teclado: Ctrl + O").small().color(p.texto_suave));
         if estado.revisando() {
             ui.label("Revisando tus archivos…");

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod bordado;
 mod estado;
 mod iconos;
 #[cfg(test)]
@@ -47,6 +48,7 @@ impl eframe::App for Ventana {
 
     fn on_exit(&mut self) {
         self.0.trabajador.cancelar();
+        self.0.trabajador.cancelar_previa();
     }
 }
 

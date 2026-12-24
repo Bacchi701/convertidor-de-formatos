@@ -4,9 +4,9 @@ use crate::{
     estado::{Estado, secciones},
     tema::{fuerte, paleta},
 };
-use eframe::egui::{self, FontId, Id, Key, RichText, Sense, Stroke, StrokeKind, Ui, Role, WidgetInfo, pos2, vec2};
+use eframe::egui::{self, Align, FontId, Id, Key, RichText, Sense, Stroke, StrokeKind, Ui, Role, WidgetInfo, pos2, vec2};
 
-fn marco(ui: &Ui) -> egui::Frame {
+pub(super) fn marco(ui: &Ui) -> egui::Frame {
     egui::Frame::popup(ui.style()).corner_radius(14.0).inner_margin(egui::Margin::same(18))
 }
 
@@ -44,17 +44,45 @@ pub(super) fn selector(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones
             acciones.push(Accion::Elegir(g.formato.id, o.formato.id));
             cerrar = true;
         }
-        let alto = (pantalla.height() - 250.0).clamp(80.0, 420.0);
+        // Con muchos formatos, un salto directo a cada familia: si no, los bordados quedan muy abajo.
+        // El salto se hace en el cuadro siguiente al clic: en el mismo, egui le quitaría el foco a la fila.
+        let ir_a = if ui.input(|i| i.pointer.any_click()) { None } else { sel.saltar_a.take() };
+        if sel.busqueda.trim().is_empty() && g.opciones.len() > 12 && secciones.len() > 2 && pantalla.height() >= 460.0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.label(RichText::new("Ir a:").small().color(p.texto_suave));
+                for (titulo, _) in secciones.iter().filter(|s| s.0 != "Los más usados") {
+                    let salto = boton(ui, titulo);
+                    salto.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Ir a {titulo}")));
+                    if salto.clicked() {
+                        sel.saltar_a = Some(*titulo);
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        }
+        // Lo que ya ocupan el título, el buscador, los saltos y el botón.
+        let usado = ui.min_rect().height() + 130.0;
+        let alto = (pantalla.height() - usado).clamp(80.0, 420.0);
         egui::ScrollArea::vertical().max_height(alto).auto_shrink([false, true]).show(ui, |ui| {
             if secciones.is_empty() {
                 ui.label("No hay ningún formato con ese nombre.");
             }
             for (titulo, opciones) in secciones {
                 ui.add_space(4.0);
-                ui.label(RichText::new(titulo).font(fuerte(15.0)).color(p.texto_suave));
-                for o in opciones {
+                let cabecera = ui.label(RichText::new(titulo).font(fuerte(15.0)).color(p.texto_suave));
+                let saltar = ir_a == Some(titulo);
+                if saltar {
+                    cabecera.scroll_to_me(Some(Align::TOP));
+                }
+                for (i, o) in opciones.into_iter().enumerate() {
                     let elegida = g.elegida.is_some_and(|e| e.formato.id == o.formato.id);
-                    if opcion(ui, o.formato.nombre, o.formato.descripcion, elegida).clicked() {
+                    let fila = opcion(ui, o.formato.nombre, o.formato.descripcion, elegida);
+                    // El teclado sigue desde la familia a la que se saltó.
+                    if saltar && i == 0 {
+                        fila.request_focus();
+                    }
+                    if fila.clicked() {
                         acciones.push(Accion::Elegir(g.formato.id, o.formato.id));
                         cerrar = true;
                     }

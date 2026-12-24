@@ -7,3 +7,4 @@ edition.workspace = true
 pdfium-render = "0.9.8"
 tempfile = "3.27"
 thiserror = "2"
+vtracer = "1.0.0"
