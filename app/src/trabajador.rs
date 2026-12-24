@@ -1,10 +1,10 @@
 //! Todo lo lento ocurre aquí, en otro hilo: revisar archivos y convertirlos.
 use crate::{
-    bordado::{Imagen, Pedido},
+    bordado::{Imagen, Pedido, TELA},
     estado::{Detectado, Id, Opcion, Situacion, Tarea},
 };
 use image::{RgbaImage, imageops};
-use nucleo::{Contexto, Conversor, Error, detectar};
+use nucleo::{Contexto, Conversor, Error, detectar, formato::es_de_corte};
 use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -236,7 +236,7 @@ fn previsualizar(conversor: &Conversor, motores: &Path, p: Pedido, cancelar: Arc
             }
         })?;
         let imagen = image::open(png).map_err(|_| "No pude abrir la imagen de la vista previa.".to_owned())?;
-        preparar_imagen(imagen.into_rgba8())
+        preparar_imagen(imagen.into_rgba8(), es_de_corte(p.a))
     };
     let resultado = catch_unwind(AssertUnwindSafe(calcular))
         .unwrap_or_else(|_| Err("Algo falló al preparar la vista previa. Tu archivo sigue intacto.".to_owned()));
@@ -244,7 +244,7 @@ fn previsualizar(conversor: &Conversor, motores: &Path, p: Pedido, cancelar: Arc
 }
 
 /// Recorta a lo bordado (con un margen) y reduce, para que la ventana no tenga que hacerlo.
-pub fn preparar_imagen(mut imagen: RgbaImage) -> Result<Imagen, String> {
+pub fn preparar_imagen(mut imagen: RgbaImage, contornos: bool) -> Result<Imagen, String> {
     const LADO_MAXIMO: u32 = 1000;
     let (ancho, alto) = imagen.dimensions();
     let (mut x0, mut y0, mut x1, mut y1) = (ancho, alto, 0, 0);
@@ -261,7 +261,8 @@ pub fn preparar_imagen(mut imagen: RgbaImage) -> Result<Imagen, String> {
         }
     }
     if x1 <= x0 {
-        return Err("La vista previa salió vacía. Prueba sin marcar «No bordar el fondo».".to_owned());
+        let casilla = if contornos { "No cortar el fondo" } else { "No bordar el fondo" };
+        return Err(format!("La vista previa salió vacía. Prueba sin marcar «{casilla}»."));
     }
     // Sin transparencia no se sabe dónde termina el bordado, así que no se inventa el alto.
     let proporcion = hay_transparencia.then(|| (y1 - y0) as f32 / (x1 - x0) as f32);
@@ -275,8 +276,70 @@ pub fn preparar_imagen(mut imagen: RgbaImage) -> Result<Imagen, String> {
         let reducir = |v: u32| ((f64::from(v) * f) as u32).max(1);
         lienzo = imageops::thumbnail(&lienzo, reducir(w), reducir(h));
     }
+    if contornos {
+        lienzo = resaltar(&lienzo);
+    }
     let (ancho, alto) = (lienzo.width() as usize, lienzo.height() as usize);
     Ok(Imagen { ancho, alto, rgba: lienzo.into_raw(), proporcion })
+}
+
+/// Los contornos son rayas muy finas: se engrosan, y las de colores claros se rodean de una
+/// sombra oscura para que no se pierdan en la tela. Recibe y devuelve color ya multiplicado.
+fn resaltar(imagen: &RgbaImage) -> RgbaImage {
+    const SOMBRA: [u8; 3] = [0x33, 0x33, 0x33];
+    // Proporcional a la imagen, porque en pantalla se ve a un tamaño parecido sea cual sea.
+    let grueso = i64::from(imagen.width().max(imagen.height()) / 400).max(1);
+    let borde = grueso + i64::from(imagen.width().max(imagen.height()) / 300).max(1);
+    let (ancho, alto) = (i64::from(imagen.width()), i64::from(imagen.height()));
+    let luz_tela = luz(TELA);
+    let mut rayas = RgbaImage::new(imagen.width(), imagen.height());
+    let mut sombra = vec![0u8; (ancho * alto) as usize];
+    for (x, y, p) in imagen.enumerate_pixels() {
+        let a = p.0[3];
+        if a == 0 {
+            continue;
+        }
+        let color = [0, 1, 2].map(|i| (u32::from(p.0[i]) * 255 / u32::from(a)).min(255) as u8);
+        let l = luz(color);
+        let clara = (l.max(luz_tela) + 0.05) / (l.min(luz_tela) + 0.05) < 2.0;
+        let radio = if clara { borde } else { grueso };
+        for dy in -radio..=radio {
+            for dx in -radio..=radio {
+                let (u, v) = (i64::from(x) + dx, i64::from(y) + dy);
+                let lejos = dx * dx + dy * dy;
+                if u < 0 || v < 0 || u >= ancho || v >= alto || lejos > radio * radio {
+                    continue;
+                }
+                if lejos <= grueso * grueso {
+                    let q = rayas.get_pixel_mut(u as u32, v as u32);
+                    if a > q.0[3] {
+                        *q = *p;
+                    }
+                }
+                if clara {
+                    let s = &mut sombra[(v * ancho + u) as usize];
+                    *s = (*s).max(a);
+                }
+            }
+        }
+    }
+    for (p, s) in rayas.pixels_mut().zip(sombra) {
+        let debajo = u32::from(s) * (255 - u32::from(p.0[3])) / 255;
+        for i in 0..3 {
+            p.0[i] = (u32::from(p.0[i]) + u32::from(SOMBRA[i]) * debajo / 255).min(255) as u8;
+        }
+        p.0[3] = (u32::from(p.0[3]) + debajo).min(255) as u8;
+    }
+    rayas
+}
+
+/// Luminancia relativa, como la define la norma de contraste.
+fn luz(c: [u8; 3]) -> f32 {
+    let l = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2])
 }
 
 #[cfg(test)]
@@ -302,6 +365,23 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn los_contornos_claros_se_rodean_de_sombra_y_los_oscuros_no() {
+        let raya = |color: [u8; 4]| {
+            let mut i = RgbaImage::new(40, 40);
+            for x in 5..35 {
+                i.put_pixel(x, 20, image::Rgba(color));
+            }
+            resaltar(&i)
+        };
+        let blanca = raya([255, 255, 255, 255]);
+        assert_eq!(blanca.get_pixel(20, 20).0, [255, 255, 255, 255]);
+        assert_eq!(blanca.get_pixel(20, 22).0, [0x33, 0x33, 0x33, 255]);
+        let negra = raya([0, 0, 0, 255]);
+        assert_eq!(negra.get_pixel(20, 21).0, [0, 0, 0, 255], "más gruesa");
+        assert_eq!(negra.get_pixel(20, 22).0[3], 0, "sin sombra");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Las dos ventanitas: elegir formato y confirmar la salida.
 use super::{Accion, Local, piezas::*};
 use crate::{
-    estado::{Estado, secciones},
+    estado::{ESTAMPAR, Estado, secciones},
     tema::{fuerte, paleta},
 };
 use eframe::egui::{self, Align, FontId, Id, Key, RichText, Sense, Stroke, StrokeKind, Ui, Role, WidgetInfo, pos2, vec2};
@@ -21,7 +21,8 @@ pub(super) fn selector(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones
     let pantalla = ui.ctx().content_rect();
     let mut cerrar = false;
     let modal = egui::Modal::new(Id::unique("selector")).frame(marco(ui)).show(ui.ctx(), |ui| {
-        ui.set_width((pantalla.width() - 72.0).min(480.0));
+        // Ancho para que los saltos quepan en una línea y la lista conserve altura en la ventana mínima.
+        ui.set_width((pantalla.width() - 72.0).min(640.0));
         ui.add(egui::Label::new(RichText::new(format!("Convertir {} a", g.con_articulo())).heading()).wrap());
         let buscar = ui.add(
             egui::TextEdit::singleline(&mut sel.busqueda)
@@ -50,8 +51,17 @@ pub(super) fn selector(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones
         if sel.busqueda.trim().is_empty() && g.opciones.len() > 12 && secciones.len() > 2 && pantalla.height() >= 460.0 {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                ui.spacing_mut().button_padding.x = 10.0;
                 ui.label(RichText::new("Ir a:").small().color(p.texto_suave));
-                for (titulo, _) in secciones.iter().filter(|s| s.0 != "Los más usados") {
+                let mut saltos: Vec<_> = secciones.iter().map(|s| s.0).filter(|t| *t != "Los más usados").collect();
+                // En la fila de saltos queda junto a Bordados: son los dos trabajos sobre tela.
+                if let Some(i) = saltos.iter().position(|t| *t == ESTAMPAR)
+                    && let Some(j) = saltos.iter().position(|t| *t == "Bordados")
+                {
+                    let t = saltos.remove(i);
+                    saltos.insert(j - 1, t);
+                }
+                for titulo in &saltos {
                     let salto = boton(ui, titulo);
                     salto.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Ir a {titulo}")));
                     if salto.clicked() {

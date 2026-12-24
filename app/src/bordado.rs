@@ -88,11 +88,14 @@ pub fn ancho_en_cm(mm: f32) -> String {
 }
 
 /// DST, EXP y U01 no guardan colores: la vista se hace en PES para que se vean los del dibujo.
+/// PLT no se puede volver a leer: su vista se hace en DXF, que tiene los mismos contornos.
 pub fn formato_de_vista(a: &'static Formato) -> &'static Formato {
-    match a.id {
-        "dst" | "exp" | "u01" => por_id("pes").unwrap_or(a),
-        _ => a,
-    }
+    let igual = match a.id {
+        "dst" | "exp" | "u01" => "pes",
+        "plt" => "dxf",
+        _ => return a,
+    };
+    por_id(igual).unwrap_or(a)
 }
 
 /// La imagen lista para mostrar, con el color ya multiplicado por la transparencia.
@@ -192,6 +195,13 @@ mod tests {
             a.aplicar(Cambio::PasoDeColores(-1));
         }
         assert_eq!(a.opciones.colores, 1);
+    }
+
+    #[test]
+    fn la_vista_usa_un_formato_que_se_pueda_volver_a_leer() {
+        for (a, vista) in [("plt", "dxf"), ("dxf", "dxf"), ("dst", "pes"), ("exp", "pes"), ("jef", "jef")] {
+            assert_eq!(formato_de_vista(por_id(a).unwrap()).id, vista, "{a}");
+        }
     }
 
     #[test]

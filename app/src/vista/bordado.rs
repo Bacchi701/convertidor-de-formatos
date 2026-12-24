@@ -1,4 +1,4 @@
-//! Las opciones para crear un bordado y la ventanita de la vista previa.
+//! Las opciones para crear un bordado o un corte, y la ventanita de la vista previa.
 use super::{Accion, Local, dialogos::marco, piezas::*};
 use crate::{
     bordado::{Ajuste, Cambio, Imagen, TELA, Vista, formato_de_vista},
@@ -9,11 +9,37 @@ use crate::{
 use eframe::egui::{
     self, Color32, FontId, Id, Key, Rect, RichText, Role, Sense, Stroke, TextureOptions, Ui, WidgetInfo, pos2, vec2,
 };
-use nucleo::OpcionesBordado;
+use nucleo::{OpcionesBordado, formato::es_de_corte};
+
+/// Las mismas opciones sirven para bordar y para cortar vinil, pero se nombran distinto.
+struct Textos {
+    ancho: &'static str,
+    colores: &'static str,
+    ayuda_colores: &'static str,
+    fondo: &'static str,
+    ayuda_fondo: &'static str,
+}
+
+const BORDAR: Textos = Textos {
+    ancho: "Ancho del bordado",
+    colores: "Colores de hilo",
+    ayuda_colores: "Como máximo. Si el dibujo tiene menos, se usan menos.",
+    fondo: "No bordar el fondo",
+    ayuda_fondo: "Deja sin puntadas el color liso que rodea al dibujo.",
+};
+
+const CORTAR: Textos = Textos {
+    ancho: "Ancho del corte",
+    colores: "Colores de vinil",
+    ayuda_colores: "Como máximo. Cada color se corta por separado.",
+    fondo: "No cortar el fondo",
+    ayuda_fondo: "Deja sin contorno el color liso que rodea al dibujo.",
+};
 
 pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualizada: bool, acciones: &mut Vec<Accion>) {
     let p = paleta(ui);
     let origen = g.formato.id;
+    let t = if g.elegida.is_some_and(|o| es_de_corte(o.formato)) { &CORTAR } else { &BORDAR };
     // El nombre del grupo distingue estos controles de los de otro grupo en un lector de pantalla.
     let para = format!(", para {}", g.con_articulo());
     let marco = egui::Frame::new().fill(p.fondo).corner_radius(8.0).inner_margin(egui::Margin::symmetric(12, 8));
@@ -23,7 +49,7 @@ pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualiza
         let limites = OpcionesBordado::ANCHO_MM;
         let mm = ajuste.opciones.ancho_mm;
         ui.horizontal_wrapped(|ui| {
-            rotulo(ui, "Ancho del bordado");
+            rotulo(ui, t.ancho);
             // Juntos, para que al partirse la línea no se separen los botones del número.
             ui.allocate_ui_with_layout(vec2(178.0, ALTO_CONTROL), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -37,7 +63,7 @@ pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualiza
                         .min_size(vec2(0.0, ALTO_CONTROL))
                         .align(egui::Align2::CENTER_CENTER),
                 );
-                let nombre = format!("Ancho del bordado en centímetros{para}");
+                let nombre = format!("{} en centímetros{para}", t.ancho);
                 campo.widget_info(|| {
                     let mut info = WidgetInfo::text_edit(true, &ajuste.texto_ancho, &texto, "");
                     info.label = Some(nombre.clone());
@@ -62,7 +88,7 @@ pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualiza
         let limites = OpcionesBordado::COLORES;
         let colores = ajuste.opciones.colores;
         ui.horizontal_wrapped(|ui| {
-            rotulo(ui, "Colores de hilo");
+            rotulo(ui, t.colores);
             ui.allocate_ui_with_layout(vec2(178.0, ALTO_CONTROL), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if paso(ui, "−", &format!("Menos colores{para}"), colores > *limites.start()) {
@@ -71,12 +97,12 @@ pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualiza
                 // Tan ancho como el campo de arriba con su "cm", para que los botones queden alineados.
                 let (r, resp) = ui.allocate_exact_size(vec2(76.0, ALTO_CONTROL), Sense::hover());
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, colores, fuerte(17.0), p.texto);
-                resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Colores de hilo{para}: {colores}")));
+                resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{}{para}: {colores}", t.colores)));
                 if paso(ui, "+", &format!("Más colores{para}"), colores < *limites.end()) {
                     pedir(Cambio::PasoDeColores(1));
                 }
             });
-            ayuda(ui, "Como máximo. Si el dibujo tiene menos, se usan menos.");
+            ayuda(ui, t.ayuda_colores);
         });
         ui.horizontal_wrapped(|ui| {
             let mut quitar = ajuste.opciones.quitar_fondo;
@@ -89,16 +115,16 @@ pub(super) fn opciones(ui: &mut Ui, g: &Grupo<'_>, ajuste: &Ajuste, desactualiza
                     w.active.bg_fill = p.superficie;
                     ui.spacing_mut().icon_width = 24.0;
                     ui.spacing_mut().icon_width_inner = 12.0;
-                    ui.checkbox(&mut quitar, "No bordar el fondo")
+                    ui.checkbox(&mut quitar, t.fondo)
                 })
                 .inner;
             casilla.widget_info(|| {
-                WidgetInfo::selected(Role::CheckBox, true, ajuste.opciones.quitar_fondo, format!("No bordar el fondo{para}"))
+                WidgetInfo::selected(Role::CheckBox, true, ajuste.opciones.quitar_fondo, format!("{}{para}", t.fondo))
             });
             if casilla.changed() {
                 acciones.push(Accion::Bordado(origen, Cambio::Fondo(quitar)));
             }
-            ayuda(ui, "Deja sin puntadas el color liso que rodea al dibujo.");
+            ayuda(ui, t.ayuda_fondo);
         });
         ui.horizontal_wrapped(|ui| {
             let ver = ui.add_enabled(ajuste.ancho_valido(), egui::Button::new("Ver cómo quedará").min_size(vec2(0.0, ALTO_CONTROL)));
@@ -147,11 +173,13 @@ pub(super) fn previa(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones: 
     let p = paleta(ui);
     let pantalla = ui.ctx().content_rect();
     let total = g.archivos.len();
+    let corte = es_de_corte(previa.a);
     let mut cerrar = false;
     let modal = egui::Modal::new(Id::unique("previa")).frame(marco(ui)).show(ui.ctx(), |ui| {
         ui.set_width((pantalla.width() - 72.0).min(560.0));
         let titulo = match previa.vista {
             Vista::Calculando(_) => "Preparando la vista previa",
+            Vista::Lista(_) if corte => "Así quedará el corte",
             Vista::Lista(_) => "Así quedará bordado",
             Vista::Fallo(_) => "No se pudo mostrar",
         };
@@ -178,13 +206,14 @@ pub(super) fn previa(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones: 
         match &previa.vista {
             Vista::Calculando(avance) => {
                 let (hueco, _) = ui.allocate_exact_size(vec2(ancho, alto), Sense::hover());
-                esperando(ui, hueco, *avance);
+                esperando(ui, hueco, *avance, if corte { "los contornos" } else { "las puntadas" });
             }
             Vista::Lista(imagen) => {
                 let (hueco, respuesta) = ui.allocate_exact_size(vec2(ancho, alto), Sense::hover());
                 dibujar(ui, hueco, previa.num, imagen, local);
                 respuesta.widget_info(|| {
-                    WidgetInfo::labeled(Role::Image, true, format!("Dibujo de cómo quedará bordado {nombre}"))
+                    let que = if corte { "el corte de" } else { "bordado" };
+                    WidgetInfo::labeled(Role::Image, true, format!("Dibujo de cómo quedará {que} {nombre}"))
                 });
             }
             Vista::Fallo(mensaje) => {
@@ -203,7 +232,12 @@ pub(super) fn previa(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones: 
             if let Vista::Lista(imagen) = &previa.vista {
                 ui.label(RichText::new(imagen.medida(previa.opciones.ancho_mm)).font(fuerte(18.0)));
                 if formato_de_vista(previa.a) != previa.a {
-                    ayuda(ui, "Los colores son los del dibujo. Los hilos se eligen en la máquina.");
+                    let texto = if corte {
+                        "Se ven los colores del dibujo. El vinil lo eliges al cortar."
+                    } else {
+                        "Los colores son los del dibujo. Los hilos se eligen en la máquina."
+                    };
+                    ayuda(ui, texto);
                 }
             }
         });
@@ -222,12 +256,12 @@ pub(super) fn previa(ui: &mut Ui, estado: &Estado, local: &mut Local, acciones: 
     }
 }
 
-fn esperando(ui: &mut Ui, hueco: Rect, avance: Option<f32>) {
+fn esperando(ui: &mut Ui, hueco: Rect, avance: Option<f32>, que: &str) {
     let p = paleta(ui);
     ui.painter().rect_filled(hueco, 10.0, p.fondo);
     let texto = match avance {
-        Some(v) => format!("Creando las puntadas: {:.0} %", v * 100.0),
-        None => "Creando las puntadas…".to_owned(),
+        Some(v) => format!("Creando {que}: {:.0} %", v * 100.0),
+        None => format!("Creando {que}…"),
     };
     // En una capa aparte para no mover lo que viene debajo.
     let medio = Rect::from_center_size(hueco.center(), vec2(hueco.width(), 58.0));
@@ -236,7 +270,7 @@ fn esperando(ui: &mut Ui, hueco: Rect, avance: Option<f32>) {
     dentro.label(texto);
 }
 
-/// La imagen bordada sobre una tela clara, sin deformarla.
+/// La imagen bordada o sus contornos sobre una tela clara, sin deformarla.
 fn dibujar(ui: &mut Ui, hueco: Rect, num: u64, imagen: &Imagen, local: &mut Local) {
     let pintor = ui.painter_at(hueco);
     let tela = Color32::from_rgb(TELA[0], TELA[1], TELA[2]);

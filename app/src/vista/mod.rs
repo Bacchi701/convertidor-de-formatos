@@ -190,7 +190,7 @@ fn zona_vacia(ui: &mut Ui, estado: &Estado, acciones: &mut Vec<Accion>) {
             acciones.push(Accion::ElegirArchivos);
         }
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("Fotos, música, videos, documentos, hojas de cálculo, comprimidos, bordados y diseños.").small().color(p.texto_suave));
+        ui.label(egui::RichText::new("Fotos, música, videos, documentos, comprimidos, bordados, estampados y diseños.").small().color(p.texto_suave));
         ui.label(egui::RichText::new("Atajo de teclado: Ctrl + O").small().color(p.texto_suave));
         if estado.revisando() {
             ui.label("Revisando tus archivos…");

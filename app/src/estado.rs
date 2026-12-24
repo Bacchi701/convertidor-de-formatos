@@ -1,6 +1,9 @@
 //! Lo que la ventana sabe y puede hacer, sin nada de dibujo.
 use crate::bordado::{Ajuste, Cambio, Imagen, Pedido, Previa, Vista, formato_de_vista};
-use nucleo::{Familia, Formato, OpcionesBordado, Resultado, formato::por_nombre};
+use nucleo::{
+    Familia, Formato, OpcionesBordado, Resultado,
+    formato::{es_de_corte, pide_medida, por_nombre},
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -58,7 +61,7 @@ pub struct Grupo<'a> {
     pub archivos: Vec<&'a Archivo>,
     pub opciones: &'a [Opcion],
     pub elegida: Option<&'a Opcion>,
-    /// Solo cuando las puntadas hay que crearlas: el original no es un bordado y el destino sí.
+    /// Medida, colores y fondo: solo si el destino los necesita (crear puntadas o contornos de corte).
     pub bordado: Option<Ajuste>,
 }
 
@@ -116,7 +119,7 @@ pub fn nombre_familia(f: Familia) -> &'static str {
 fn comunes(f: Familia) -> &'static [&'static str] {
     match f {
         Familia::Imagen => &["png", "jpg", "pdf", "webp"],
-        Familia::Vectorial => &["pdf", "png", "svg", "dtf"],
+        Familia::Vectorial => &["pdf", "png"],
         Familia::Bordado => &["pes", "dst", "jef", "exp", "png"],
         Familia::Audio => &["mp3", "wav", "flac"],
         Familia::Video => &["mp4", "mp3", "gif"],
@@ -124,6 +127,29 @@ fn comunes(f: Familia) -> &'static [&'static str] {
         Familia::Hoja => &["pdf", "xlsx", "csv"],
         Familia::Presentacion => &["pdf", "pptx"],
         Familia::Comprimido => &["zip", "7z"],
+    }
+}
+
+pub const ESTAMPAR: &str = "Para estampar";
+
+/// Lo que se le lleva a una imprenta o a una cortadora, en orden de uso.
+const PARA_ESTAMPAR: [&str; 6] = ["dtf", "svg", "eps", "pdf", "dxf", "plt"];
+
+/// Orígenes que pueden traer un diseño para poner en una prenda.
+fn se_estampa(origen: &Formato) -> bool {
+    matches!(origen.familia, Familia::Imagen | Familia::Vectorial | Familia::Bordado) || origen.id == "pdf"
+}
+
+/// Palabras del oficio que no salen en el nombre ni en la descripción del formato.
+fn palabras_de_uso(id: &str) -> &'static str {
+    const IMPRIMIR: &str = "estampar estampado estampados serigrafia sublimacion camiseta playera polera remera tela imprenta";
+    const CORTAR: &str = "vinil vinilo corte cortar plotter";
+    match id {
+        "dtf" | "eps" | "pdf" => IMPRIMIR,
+        // SVG sirve para las dos cosas.
+        "svg" => "estampar estampado estampados serigrafia sublimacion camiseta playera polera remera tela imprenta vinil vinilo corte cortar plotter",
+        "dxf" | "plt" => CORTAR,
+        _ => "",
     }
 }
 
@@ -166,12 +192,13 @@ pub fn secciones<'a>(origen: &Formato, opciones: &'a [Opcion], busqueda: &str) -
     let coincide = |o: &&Opcion| {
         let f = o.formato;
         let donde = normalizar(&format!(
-            "{} {} {} {} {}",
+            "{} {} {} {} {} {}",
             f.nombre,
             f.id,
             f.alias.join(" "),
             f.descripcion,
-            palabras_de_familia(f.familia)
+            palabras_de_familia(f.familia),
+            palabras_de_uso(f.id)
         ));
         q.split_whitespace().all(|palabra| donde.contains(palabra))
     };
@@ -181,7 +208,18 @@ pub fn secciones<'a>(origen: &Formato, opciones: &'a [Opcion], busqueda: &str) -
     if !primeros.is_empty() {
         salida.push(("Los más usados", primeros));
     }
-    let mut resto: Vec<&Opcion> = opciones.iter().filter(|o| !usados.contains(&o.formato.id)).filter(coincide).collect();
+    // Cada formato sale una sola vez: lo que ya está arriba no se repite abajo.
+    let estampar: Vec<&str> =
+        if se_estampa(origen) { PARA_ESTAMPAR.into_iter().filter(|id| !usados.contains(id)).collect() } else { Vec::new() };
+    let para_estampar: Vec<_> = estampar.iter().filter_map(|id| opciones.iter().find(|o| o.formato.id == *id)).filter(coincide).collect();
+    if !para_estampar.is_empty() {
+        salida.push((ESTAMPAR, para_estampar));
+    }
+    let mut resto: Vec<&Opcion> = opciones
+        .iter()
+        .filter(|o| !usados.contains(&o.formato.id) && !estampar.contains(&o.formato.id))
+        .filter(coincide)
+        .collect();
     // Primero la misma familia del original; el orden dentro de cada una es el de la tabla.
     resto.sort_by_key(|o| (o.formato.familia != origen.familia, o.formato.familia));
     for o in resto {
@@ -359,9 +397,9 @@ impl Estado {
                 None if opciones.len() == 1 => opciones.first(),
                 None => None,
             };
-            let crea_puntadas = f.familia != Familia::Bordado
-                && elegida.is_some_and(|o| o.formato.familia == Familia::Bordado);
-            let bordado = crea_puntadas.then(|| self.bordado.get(f.id).cloned().unwrap_or_default());
+            let bordado = elegida
+                .is_some_and(|o| pide_medida(f, o.formato))
+                .then(|| self.bordado.get(f.id).cloned().unwrap_or_default());
             grupos.push(Grupo { formato: f, archivos: vec![a], opciones, elegida, bordado });
         }
         grupos.sort_by_key(|g| g.formato.familia);
@@ -402,7 +440,10 @@ impl Estado {
         grupos
             .iter()
             .find(|g| g.bordado.as_ref().is_some_and(|b| !b.ancho_valido()))
-            .map(|g| format!("Revisa el ancho del bordado para {}", g.con_articulo()))
+            .map(|g| {
+                let que = if g.elegida.is_some_and(|o| es_de_corte(o.formato)) { "corte" } else { "bordado" };
+                format!("Revisa el ancho del {que} para {}", g.con_articulo())
+            })
     }
 
     pub fn ajustar_bordado(&mut self, origen: &'static str, cambio: Cambio) {
@@ -804,9 +845,67 @@ mod tests {
 
     #[test]
     fn el_bordado_va_despues_de_las_imagenes() {
-        let o = opciones(&["docx", "pes", "tiff", "svg"]);
+        let o = opciones(&["docx", "pes", "tiff", "svg", "emf"]);
         let titulos: Vec<_> = secciones(por_id("png").unwrap(), &o, "").iter().map(|s| s.0).collect();
-        assert_eq!(titulos, ["Imágenes", "Dibujos vectoriales", "Bordados", "Documentos"]);
+        assert_eq!(titulos, ["Para estampar", "Imágenes", "Dibujos vectoriales", "Bordados", "Documentos"]);
+    }
+
+    const TODOS: [&str; 17] = [
+        "jpg", "png", "webp", "bmp", "pdf", "dtf", "svg", "eps", "emf", "dxf", "plt", "pes", "dst", "jef", "exp", "docx", "txt",
+    ];
+
+    fn titulos_e_ids(origen: &str, destinos: &[&str], q: &str) -> Vec<(&'static str, Vec<&'static str>)> {
+        let o = opciones(destinos);
+        secciones(por_id(origen).unwrap(), &o, q)
+            .into_iter()
+            .map(|(t, v)| (t, v.iter().map(|o| o.formato.id).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn para_estampar_segun_el_origen_sin_repetir() {
+        for (origen, esperado) in [
+            ("png", &["dtf", "svg", "eps", "dxf", "plt"][..]),
+            ("svg", &["dtf", "eps", "dxf", "plt"]),
+            ("pes", &["dtf", "svg", "eps", "pdf", "dxf", "plt"]),
+            ("pdf", &["dtf", "svg", "eps", "dxf", "plt"]),
+        ] {
+            let destinos: Vec<_> = TODOS.iter().copied().filter(|d| *d != origen).collect();
+            let s = titulos_e_ids(origen, &destinos, "");
+            assert_eq!(s[0].0, "Los más usados", "{origen}");
+            assert_eq!((s[1].0, &s[1].1[..]), (ESTAMPAR, esperado), "{origen}");
+            let mut todos: Vec<_> = s.iter().flat_map(|s| s.1.clone()).collect();
+            assert_eq!(todos.len(), destinos.len(), "{origen}: no falta ni se repite ninguno");
+            todos.sort();
+            todos.dedup();
+            assert_eq!(todos.len(), destinos.len(), "{origen}");
+        }
+        // Solo lo que se ofrece, y nada de esto para un documento o un audio.
+        assert_eq!(titulos_e_ids("png", &["jpg", "eps"], "")[1], (ESTAMPAR, vec!["eps"]));
+        for origen in ["docx", "mp3"] {
+            assert!(titulos_e_ids(origen, &["pdf", "svg", "dtf"], "").iter().all(|s| s.0 != ESTAMPAR), "{origen}");
+        }
+    }
+
+    #[test]
+    fn busca_por_palabras_del_oficio() {
+        let imprimir: &[&str] = &["dtf", "eps", "pdf", "svg"];
+        let cortar: &[&str] = &["dxf", "plt", "svg"];
+        let bordar: &[&str] = &["dst", "exp", "jef", "pes"];
+        for (palabras, esperado) in [
+            (
+                &["estampar", "Estampado", "ESTAMPADOS", "serigrafía", "serigrafia", "sublimación", "camiseta", "playera", "polera", "remera", "tela", "imprenta"][..],
+                imprimir,
+            ),
+            (&["vinil", "vinilo", "corte", "CORTAR", "plotter"], cortar),
+            (&["bordado", "bordar", "puntadas"], bordar),
+        ] {
+            for q in palabras {
+                let mut ids: Vec<_> = titulos_e_ids("png", &TODOS, q).into_iter().flat_map(|s| s.1).collect();
+                ids.sort();
+                assert_eq!(ids, esperado, "{q}");
+            }
+        }
     }
 
     #[test]

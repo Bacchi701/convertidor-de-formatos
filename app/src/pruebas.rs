@@ -10,7 +10,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
-use nucleo::{Contexto, Conversor, Error, Familia, Formato, Motor, OpcionesBordado, Result, Trabajo, por_id};
+use nucleo::{Contexto, Conversor, Error, Familia, Formato, Motor, OpcionesBordado, Result, Trabajo, formato::pide_medida, por_id};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -86,17 +86,26 @@ pub fn conversor_falso() -> Conversor {
 /// Las opciones con las que se llamó al motor falso de bordado.
 pub type Recibidas = Arc<Mutex<Vec<OpcionesBordado>>>;
 
-/// Crea un "bordado" desde cualquier cosa y lo dibuja como un rectángulo de 200 × 148.
+/// Crea un "bordado" o un corte desde una imagen o un dibujo y lo dibuja como un rectángulo de 200 × 148.
 struct Bordador(Recibidas);
 
 impl Motor for Bordador {
     fn convierte(&self, de: &Formato, a: &Formato) -> bool {
-        if de.familia == Familia::Bordado { a.id == "png" } else { ["pes", "dst"].contains(&a.id) || a.id == "jpg" }
+        if de.familia == Familia::Bordado || de.id == "dxf" {
+            a.id == "png"
+        } else {
+            ["pes", "dst", "jpg", "dxf", "plt"].contains(&a.id)
+        }
     }
 
     fn convertir(&self, t: &Trabajo, ctx: &Contexto) -> Result<()> {
         let nombre = t.origen.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if t.a.familia == Familia::Bordado {
+        if t.a.id == "dxf" {
+            if pide_medida(t.de, t.a) {
+                self.0.lock().unwrap().push(ctx.bordado);
+            }
+            fs::write(t.archivo_salida(), "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n")?;
+        } else if t.a.familia == Familia::Bordado {
             self.0.lock().unwrap().push(ctx.bordado);
             if nombre.starts_with("falla") {
                 return Err(Error::motor("La imagen no tiene nada que bordar.", "detalle falso"));
@@ -322,6 +331,54 @@ fn cerrar_la_ventana_durante_la_vista_previa_la_detiene() {
     h.step();
     h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.clear();
     esperar(&mut h, |h| !h.state().app.ocupada());
+}
+
+#[test]
+fn para_cortar_las_opciones_hablan_de_vinil_y_la_vista_se_hace_en_dxf() {
+    let c = Carpeta::nueva();
+    let (mut h, recibidas) = con_imagenes(&c, &["logo.png"]);
+    h.state_mut().app.estado.elegir("png", "plt");
+    h.run_steps(2);
+    h.get_by_label("Ancho del corte en centímetros, para la imagen PNG");
+    h.get_by_label("Colores de vinil, para la imagen PNG: 6");
+    h.get_by_label("No cortar el fondo, para la imagen PNG");
+    assert!(h.query_by_label_contains("bord").is_none());
+
+    h.state_mut().app.estado.ajustar_bordado("png", Cambio::Escribir("80".into()));
+    h.run_steps(2);
+    h.get_by_label("Revisa el ancho del corte para la imagen PNG");
+    h.state_mut().app.estado.ajustar_bordado("png", Cambio::Escribir("20".into()));
+    h.run_steps(2);
+
+    // El motor falso no sabe dibujar un PLT: si la vista sale, es que se pidió DXF.
+    pulsar(&mut h, &format!("Ver cómo quedará{PARA}"));
+    esperar(&mut h, vista_lista);
+    h.get_by_label("Así quedará el corte");
+    h.get_by_label("Dibujo de cómo quedará el corte de logo.png");
+    assert_eq!(recibidas.lock().unwrap().last().map(|o| o.ancho_mm), Some(200.0));
+    pulsar(&mut h, "Cerrar");
+    exigir_sin_temporales();
+
+    // Al volver a bordar, las palabras vuelven a ser las del bordado.
+    h.state_mut().app.estado.elegir("png", "pes");
+    h.run_steps(2);
+    h.get_by_label("Ancho del bordado en centímetros, para la imagen PNG");
+    h.get_by_label("Colores de hilo, para la imagen PNG: 6");
+    h.get_by_label("No bordar el fondo, para la imagen PNG");
+}
+
+#[test]
+fn un_dibujo_svg_se_corta_sin_preguntar_la_medida() {
+    let c = Carpeta::nueva();
+    let svg = c.archivo("logo.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#);
+    let mut h = pantalla_con([900.0, 700.0], Aplicacion::nueva(bordador().0, "motores".into(), Arc::new(|| {})));
+    h.state_mut().app.agregar(vec![svg]);
+    esperar(&mut h, |h| !h.state().app.estado.revisando());
+    h.state_mut().app.estado.elegir("svg", "dxf");
+    h.run_steps(2);
+    assert_eq!(h.state().app.estado.grupos()[0].elegida.map(|o| o.formato.id), Some("dxf"));
+    assert!(h.query_by_label_contains("Ver cómo quedará").is_none());
+    assert!(h.query_by_label_contains("vinil,").is_none());
 }
 
 #[test]

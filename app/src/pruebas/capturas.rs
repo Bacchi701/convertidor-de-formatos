@@ -32,7 +32,7 @@ fn det(nombre: &str, id: &str, tamano: u64, destinos: &[&str]) -> Detectado {
 
 fn con_archivos() -> Estado {
     let img = [
-        "jpg", "pdf", "webp", "bmp", "tiff", "gif", "ico", "avif", "jxl", "psd", "tga", "jp2", "qoi", "dtf", "pes", "dst",
+        "jpg", "pdf", "webp", "bmp", "tiff", "gif", "ico", "avif", "jxl", "psd", "tga", "jp2", "qoi", "dtf", "svg", "eps", "emf", "dxf", "plt", "pes", "dst",
         "jef", "exp", "vp3", "xxx", "sew", "pec", "u01", "tbf", "docx",
     ];
     let mut e = Estado::default();
@@ -101,12 +101,34 @@ fn bordado_inventado() -> image::RgbaImage {
     })
 }
 
+/// Contornos finos, como los de un corte, con los colores que peor se ven sobre la tela.
+fn contornos_inventados() -> image::RgbaImage {
+    image::RgbaImage::from_fn(1200, 800, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        for (cx, cy, r, color) in [
+            (330.0, 400.0, 260.0, [0, 0, 0]),
+            (330.0, 400.0, 170.0, [255, 255, 255]),
+            (330.0, 400.0, 80.0, [255, 255, 0]),
+            (870.0, 400.0, 260.0, [200, 30, 40]),
+            (870.0, 400.0, 170.0, [214, 210, 201]),
+            (870.0, 400.0, 80.0, [30, 70, 180]),
+        ] {
+            if ((x - cx).hypot(y - cy) - r).abs() < 1.5 {
+                return image::Rgba([color[0], color[1], color[2], 255]);
+            }
+        }
+        image::Rgba([0, 0, 0, 0])
+    })
+}
+
 #[test]
 #[ignore = "solo para revisar el diseño a ojo"]
 fn capturas() {
     let nada = |_: &mut Harness<'_, (Aplicacion, bool)>| {};
     let t = [900.0, 700.0];
     capturar("01-vacio", t, 1.0, Estado::default(), nada);
+
+    capturar("01b-vacio-minimo", [720.0, 560.0], 1.0, Estado::default(), nada);
 
     let mut elegido = con_archivos();
     elegido.elegir("png", "jpg");
@@ -145,6 +167,35 @@ fn capturas() {
         h.run_steps(4);
     });
 
+    let abrir = |h: &mut Harness<'_, (Aplicacion, bool)>| {
+        h.get_by_label("Elegir formato para las 3 imágenes PNG").click();
+        h.run_steps(4);
+    };
+    capturar("05b-selector-grande", t, 1.0, con_archivos(), abrir);
+    capturar("05c-selector-saltar", [720.0, 560.0], 1.0, con_archivos(), |h| {
+        abrir(h);
+        h.get_by_label("Ir a Para estampar").click();
+        h.run_steps(30);
+    });
+    capturar("05d-selector-buscar", [720.0, 560.0], 1.0, con_archivos(), |h| {
+        abrir(h);
+        h.get_by_label("Buscar formato").focus();
+        h.run_steps(2);
+        h.get_by_label("Buscar formato").type_text("vinilo");
+        h.run_steps(4);
+    });
+
+    let mut cortar = con_archivos();
+    cortar.elegir("png", "plt");
+    cortar.elegir("wav", "mp3");
+    capturar("11-corte", t, 1.0, cortar.clone(), nada);
+    capturar("11b-corte-minimo", [720.0, 560.0], 1.0, cortar.clone(), nada);
+    capturar("11c-corte-x2", [376.0, 296.0], 2.0, cortar.clone(), nada);
+    let pedido = cortar.pedir_previa("png", 0).unwrap();
+    cortar.previa_terminada(pedido.num, preparar_imagen(contornos_inventados(), true));
+    capturar("11d-corte-previa", t, 1.0, cortar.clone(), nada);
+    capturar("11e-corte-previa-minimo", [720.0, 560.0], 1.0, cortar, nada);
+
     let mut bordar = con_archivos();
     bordar.elegir("png", "pes");
     bordar.elegir("wav", "mp3");
@@ -178,7 +229,7 @@ fn capturas() {
     fallo.previa_terminada(pedido.num, Err("No encontré nada que bordar. Prueba sin marcar «No bordar el fondo».".into()));
     capturar("08b-previa-fallo", [720.0, 560.0], 1.0, fallo, nada);
     let mut lista = calculando;
-    lista.previa_terminada(pedido.num, preparar_imagen(bordado_inventado()));
+    lista.previa_terminada(pedido.num, preparar_imagen(bordado_inventado(), false));
     capturar("09-previa", t, 1.0, lista.clone(), nada);
     capturar("09b-previa-minimo", [720.0, 560.0], 1.0, lista.clone(), nada);
     capturar("09c-previa-x15", [480.0, 373.0], 1.5, lista.clone(), nada);
