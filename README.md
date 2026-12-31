@@ -24,6 +24,8 @@ El repositorio no incluye `motores/` por su tamaño (unos 2 GB). Hacen falta Rus
 Para crear el programa:
 
 ```powershell
+# Evita que las rutas de tu PC queden escritas dentro del programa.
+$env:RUSTFLAGS = "--remap-path-prefix=$HOME=usuario --remap-path-prefix=$HOME\.cargo\registry\src=cargo --remap-path-prefix=$PWD=convertidor"
 cargo build --release
 Copy-Item target\release\convertidor.exe Convertidor.exe
 ```
@@ -32,4 +34,4 @@ El diseño y sus porqués están en [ARQUITECTURA.md](ARQUITECTURA.md).
 
 ## Llevarlo a otro PC
 
-`Convertidor-portatil.zip` se publica en la sección Releases del repositorio, porque GitHub no admite archivos de más de 100 MB en el código. Contiene la carpeta `Convertidor` con `Convertidor.exe`, `motores/` y las bibliotecas de Visual C++: `vcruntime140.dll`, `vcruntime140_1.dll` y `msvcp140.dll` junto al programa, y `vcomp140.dll` en `motores/imagemagick/`. Hay que volver a crearlo con cada versión nueva.
+`Convertidor-portatil.zip` se publica en la sección Releases del repositorio, porque GitHub no admite archivos de más de 100 MB en el código. Contiene la carpeta `Convertidor` con `Convertidor.exe`, `motores/` y las bibliotecas de Visual C++: `vcruntime140.dll`, `vcruntime140_1.dll` y `msvcp140.dll` junto al programa, y `vcomp140.dll` en `motores/imagemagick/`. También lleva las licencias de todo lo incluido ([LICENCIAS.md](LICENCIAS.md)). No debe llevar las carpetas `__pycache__`, porque guardan rutas del PC donde se crearon. Hay que volver a crearlo con cada versión nueva.
